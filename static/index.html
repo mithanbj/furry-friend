@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Furry Friend — AI Pet Care, Triage &amp; Wellness</title>
+  <meta name="theme-color" content="#0EA5E9" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/app-icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <!-- Animated Light Liquid Glass Aurora Backdrop -->
+  <div class="liquid-backdrop" aria-hidden="true">
+    <div class="liquid-orb orb-1"></div>
+    <div class="liquid-orb orb-2"></div>
+    <div class="liquid-orb orb-3"></div>
+    <div class="liquid-orb orb-4"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Left Frosted Glass Navigation Rail -->
+    <aside class="sidebar glass-panel">
+      <div class="brand-header">
+        <img src="/app-icon.svg" alt="Furry Friend logo" class="brand-logo" />
+        <div>
+          <div class="brand-title">Furry Friend</div>
+          <div class="brand-sub">AI Vet Care &amp; Triage</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Main navigation">
+        <button class="nav-item active" data-tab="chat">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>AI Care Chat</span>
+        </button>
+        <button class="nav-item" data-tab="profiles">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+          <span>Pets &amp; Breeds</span>
+        </button>
+        <button class="nav-item" data-tab="wellness">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-4.5-9-9.5C1.2 7.2 4.6 3.5 8.5 4.4c1.6.4 2.8 1.4 3.5 2.6.7-1.2 1.9-2.2 3.5-2.6 3.9-.9 7.3 2.8 5.5 7.1-2 5-9 9.5-9 9.5z"/></svg>
+          <span>Health &amp; Wellness</span>
+        </button>
+        <button class="nav-item" data-tab="behavior">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.4h7.6l-6.1 4.5 2.3 7.3L12 16.8l-6.2 4.4 2.3-7.3L2 9.4h7.6z"/></svg>
+          <span>Behavior &amp; Train</span>
+        </button>
+        <button class="nav-item" data-tab="safety">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>Safety &amp; Privacy</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-pets">
+        <div class="sidebar-section-label">
+          <span>Your Pets</span>
+          <button class="btn-soft btn-sm" id="btnQuickAddPet">+ Add</button>
+        </div>
+        <div class="pet-pill-list" id="sidebarPetList"></div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- Top Bar -->
+      <header class="topbar glass-panel">
+        <div class="active-pet-banner">
+          <div class="active-pet-avatar" id="topbarPetIcon"></div>
+          <div style="min-width:0;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <strong id="topbarPetName" style="font-size:1.06rem;">Loading pet...</strong>
+              <span class="tag" id="topbarPetBadge">Species</span>
+            </div>
+            <div id="topbarPetMeta" class="topbar-meta-row"></div>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button class="llm-status-pill" id="btnOpenLlmModal" title="Configure LLM Provider (Gemini, OpenAI, Claude, Ollama)">
+            <span class="status-dot"></span>
+            <span id="llmStatusLabel">LLM: Built-in Vet Engine</span>
+          </button>
+          <button class="btn-glass btn-sm" id="btnEmergencyQuick">🚨 24/7 ER Routing</button>
+          <button class="btn-primary btn-sm" id="btnHumanOverride">👩‍⚕️ Talk to Human Vet</button>
+        </div>
+      </header>
+
+      <!-- Clear Medical Disclaimer Strip -->
+      <div class="disclaimer-strip">
+        <span>
+          🛡️ <strong>Medical Disclaimer:</strong> Furry Friend provides general veterinary education &amp; triage guidance only and <strong>cannot diagnose or prescribe</strong>.
+        </span>
+        <span style="display:flex; gap:8px; align-items:center;">
+          <span class="tag tag-mint">Vet-Reviewed Knowledge Base</span>
+          <button class="btn-soft btn-sm" id="btnSwitchPetMobile" style="display:none;">Switch Pet</button>
+        </span>
+      </div>
+
+      <!-- Dynamic Red-Flag Emergency Routing Banner -->
+      <section class="emergency-banner" id="emergencyBanner" role="alert">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+          <div>
+            <strong style="color:#be123c; font-size:1.02rem;">🚨 URGENT RED-FLAG DETECTED — SEEK IMMEDIATE 24-HOUR VETERINARY CARE</strong>
+            <p id="emergencyBannerDetail" style="margin:6px 0 8px; font-size:0.88rem; color:#881337;"></p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <a class="btn-danger btn-sm" href="https://www.google.com/maps/search/24+hour+emergency+animal+hospital+near+me" target="_blank" rel="noopener">📍 Find Nearest 24h ER</a>
+            <button class="btn-glass btn-sm" id="btnDismissEmergency">Hide Alert</button>
+          </div>
+        </div>
+        <div id="emergencyHotlinesInline" style="display:flex; gap:10px; flex-wrap:wrap; margin-top:6px;"></div>
+      </section>
+
+      <!-- ===================== TAB 1: AI CARE CHAT & TRIAGE ===================== -->
+      <section class="tab-view active" id="tab-chat">
+        <div class="chat-layout">
+          <div class="chat-box glass-panel">
+            <div class="chat-box-header">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <strong style="font-size:0.94rem;">💬 Personalized Care Consultation</strong>
+                <span class="tag">Source-Cited</span>
+              </div>
+              <span style="font-size:0.75rem; color:var(--ink-muted);">Supports text, photo checks &amp; symptom triage</span>
+            </div>
+
+            <div class="chat-messages" id="chatMessages"></div>
+
+            <div class="chat-quick-prompts" id="quickPrompts">
+              <button class="quick-chip" data-prompt="My pet hasn't eaten breakfast today and seems sleepy. What should I check?">🍽️ Appetite dip</button>
+              <button class="quick-chip" data-prompt="What is the right daily food portion and safe treats for my pet?">🥣 Portion &amp; diet</button>
+              <button class="quick-chip" data-prompt="My pet is scratching their ears and shaking their head.">👂 Ear scratching</button>
+              <button class="quick-chip" data-prompt="How should I care for my pet for 48 hours after vaccinations?">💉 Post-vaccine care</button>
+              <button class="quick-chip" data-prompt="Is sudden biting or hiding a sign of pain or normal behavior?">🐾 Pain vs behavior</button>
+            </div>
+
+            <div class="chat-composer">
+              <div class="photo-preview-bar" id="photoPreviewBar">
+                <img id="photoPreviewImg" class="photo-preview-thumb" alt="Selected pet photo" />
+                <div style="flex:1;">
+                  <div style="font-size:0.78rem; font-weight:700;">Photo Check Attached</div>
+                  <select class="glass-select" id="photoBodyArea" style="padding:5px 8px; font-size:0.78rem; margin-top:3px;">
+                    <option value="skin">Area: Skin / Rash / Hot Spot</option>
+                    <option value="coat">Area: Coat / Fur / Dandruff</option>
+                    <option value="eyes">Area: Eyes / Discharge</option>
+                    <option value="ears">Area: Ears / Canal</option>
+                    <option value="paws">Area: Paws / Nails / Pads</option>
+                    <option value="teeth">Area: Teeth / Gums</option>
+                    <option value="stool">Area: Stool / Droppings</option>
+                  </select>
+                </div>
+                <button class="btn-glass btn-sm" id="btnRemovePhoto" type="button">✕</button>
+              </div>
+
+              <div class="composer-row">
+                <label class="btn-glass btn-sm" title="Upload or capture photo of skin, coat, eyes, ears, paws, teeth, or stool" style="cursor:pointer;">
+                  📸 Photo
+                  <input type="file" id="chatPhotoInput" accept="image/*" capture="environment" hidden />
+                </label>
+                <button class="btn-soft btn-sm" id="btnOpenTriage" type="button" title="Run 6-question structured symptom triage">🩺 Triage</button>
+                <textarea class="composer-input" id="chatInput" rows="1" placeholder="Ask anything about your pet's health, symptoms, diet, or behavior..."></textarea>
+                <button class="btn-primary" id="btnSendChat" type="button">Send</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Context Rail -->
+          <div style="display:flex; flex-direction:column; gap:14px;">
+            <div class="glass-panel section-card">
+              <div class="section-header" style="margin-bottom:10px;">
+                <h3 class="section-title">Personalized Memory</h3>
+                <span class="tag tag-mint" id="memoryStateTag">Active</span>
+              </div>
+              <div id="chatPetContextCard"></div>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header" style="margin-bottom:10px;">
+                <h3 class="section-title">Quick Care Tools</h3>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:8px;">
+                <button class="btn-glass" id="btnOpenTriageSide" style="justify-content:flex-start;">🩺 Structured Symptom Triage</button>
+                <button class="btn-glass" id="btnOpenHandoffSide" style="justify-content:flex-start;">📋 Summarize &amp; Hand Off to Vet</button>
+                <button class="btn-glass" id="btnGotoHabitsSide" style="justify-content:flex-start;">📝 Log Meal, Mood, Stool or Reaction</button>
+              </div>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header" style="margin-bottom:8px;">
+                <h3 class="section-title">Red-Flag Safety Watch</h3>
+              </div>
+              <p style="margin:0; font-size:0.79rem; color:var(--ink-muted); line-height:1.5;">
+                Automatic instant escalation for: <strong>breathing difficulty, seizures, uncontrolled bleeding, poisoning, bloat/retching, inability to urinate, rabbit GI stasis, or bird tail-bobbing</strong>.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================== TAB 2: PET PROFILES & ALL BREED ICONS ===================== -->
+      <section class="tab-view" id="tab-profiles">
+        <div class="subtab-bar" id="profilesSubtabs">
+          <button class="subtab-btn active" data-subtab="p-manage">🐾 My Pets &amp; Profile Editor</button>
+          <button class="subtab-btn" data-subtab="p-gallery">🎨 All Species &amp; Breed Icons (7 Species • 60 Breeds)</button>
+        </div>
+
+        <!-- Subtab 1: My Pets + Organized 3-Step Profile Editor -->
+        <div class="subtab-panel active" id="p-manage">
+          <div class="grid-2">
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Saved Pet Profiles</h3>
+                <button class="btn-primary btn-sm" id="btnNewPetReset">+ Create New Pet</button>
+              </div>
+              <div id="savedPetsCards" class="timeline-list scroll-area"></div>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title" id="petFormTitle">Edit / Add Pet Profile</h3>
+                <span class="tag" id="petFormModeTag">Editing</span>
+              </div>
+
+              <form id="petProfileForm">
+                <input type="hidden" id="petIdInput" />
+
+                <div class="form-section-box">
+                  <div class="form-section-title">Step 1 • Species &amp; Breed Icon</div>
+                  <div class="species-grid" id="formSpeciesGrid"></div>
+                  <div class="breed-grid" id="formBreedGrid" style="max-height:175px;"></div>
+                </div>
+
+                <div class="form-section-box">
+                  <div class="form-section-title">Step 2 • Identity, Vitals &amp; Diet</div>
+                  <div class="grid-2">
+                    <div class="field-group">
+                      <label class="field-label" for="petName">Pet Name</label>
+                      <input class="glass-input" id="petName" required placeholder="e.g. Sunny" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="petAge">Age (years)</label>
+                      <input class="glass-input" id="petAge" type="number" step="0.1" min="0" value="2.0" />
+                    </div>
+                  </div>
+                  <div class="grid-3">
+                    <div class="field-group">
+                      <label class="field-label" for="petStage">Life Stage</label>
+                      <select class="glass-select" id="petStage">
+                        <option value="juvenile">Puppy / Kitten / Young</option>
+                        <option value="adult" selected>Adult</option>
+                        <option value="senior">Senior</option>
+                      </select>
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="petWeight">Weight (kg)</label>
+                      <input class="glass-input" id="petWeight" type="number" step="0.05" min="0.01" value="10" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="petActivity">Activity Level</label>
+                      <select class="glass-select" id="petActivity">
+                        <option>Low</option>
+                        <option>Low-Moderate</option>
+                        <option selected>Moderate</option>
+                        <option>High</option>
+                        <option>Very High</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="grid-2">
+                    <div class="field-group" style="margin-bottom:0;">
+                      <label class="field-label" for="petFood">Current Food &amp; Diet</label>
+                      <input class="glass-input" id="petFood" placeholder="e.g. Salmon kibble 2 cups/day" />
+                    </div>
+                    <div class="field-group" style="margin-bottom:0;">
+                      <label class="field-label" for="petLifestyle">Lifestyle / Environment</label>
+                      <input class="glass-input" id="petLifestyle" placeholder="e.g. Indoor, backyard, tank" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="form-section-box">
+                  <div class="form-section-title">Step 3 • Medical History &amp; Allergies</div>
+                  <div class="field-group">
+                    <label class="field-label" for="petAllergies">Allergies &amp; Sensitivities</label>
+                    <input class="glass-input" id="petAllergies" placeholder="e.g. Chicken, pollen, flea bites" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="petConditions">Medical Conditions</label>
+                    <input class="glass-input" id="petConditions" placeholder="e.g. Mild arthritis, sensitive stomach" />
+                  </div>
+                  <div class="field-group" style="margin-bottom:0;">
+                    <label class="field-label" for="petMedications">Current Medications</label>
+                    <input class="glass-input" id="petMedications" placeholder="e.g. Heartgard, Apoquel 16mg" />
+                  </div>
+                </div>
+
+                <div style="display:flex; gap:10px; justify-content:flex-end;">
+                  <button type="submit" class="btn-primary">💾 Save Pet Profile</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subtab 2: Full-Width Species & Breed Icon Gallery -->
+        <div class="subtab-panel" id="p-gallery" style="display:none;">
+          <div class="glass-panel section-card">
+            <div class="section-header">
+              <div>
+                <h3 class="section-title">Species &amp; Breed Icon Explorer</h3>
+                <div style="font-size:0.8rem; color:var(--ink-muted); margin-top:2px;">
+                  Select a species to view all custom subspecies/breed icons and veterinary watchouts.
+                </div>
+              </div>
+              <span class="tag">7 Species • 60 Breeds</span>
+            </div>
+            <div class="species-grid" id="explorerSpeciesGrid"></div>
+            <div class="breed-grid" id="explorerBreedGrid" style="max-height:360px;"></div>
+            <div id="explorerBreedDetail" class="glass-card" style="padding:14px; margin-top:14px; font-size:0.84rem;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================== TAB 3: HEALTH & WELLNESS ===================== -->
+      <section class="tab-view" id="tab-wellness">
+        <div class="subtab-bar" id="wellnessSubtabs">
+          <button class="subtab-btn active" data-subtab="w-vaccines">💉 Vaccines &amp; Med Reminders</button>
+          <button class="subtab-btn" data-subtab="w-records">📁 Digital Records &amp; Weight</button>
+          <button class="subtab-btn" data-subtab="w-nutrition">🥗 Nutrition &amp; Post-Visit Care</button>
+          <button class="subtab-btn" data-subtab="w-habits">📊 Symptom &amp; Habit Timeline</button>
+        </div>
+
+        <!-- Subtab: Vaccines & Med Reminders -->
+        <div class="subtab-panel active" id="w-vaccines">
+          <div class="grid-2">
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Vaccination &amp; Parasite Schedule</h3>
+                <span class="tag" id="vaccineSpeciesTag">Tailored</span>
+              </div>
+              <div id="vaccineScheduleList" class="timeline-list scroll-area"></div>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Medication &amp; Refill Reminders</h3>
+              </div>
+              <form id="reminderForm" class="form-section-box">
+                <div class="form-section-title">Add Dose or Refill Reminder</div>
+                <div class="grid-2">
+                  <div class="field-group">
+                    <label class="field-label">Type</label>
+                    <select class="glass-select" id="remType">
+                      <option>Medication</option>
+                      <option>Parasite Prevention</option>
+                      <option>Vaccination Booster</option>
+                      <option>Vet Follow-Up</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">Title</label>
+                    <input class="glass-input" id="remTitle" required placeholder="e.g. Simparica Trio" />
+                  </div>
+                </div>
+                <div class="grid-3">
+                  <div class="field-group">
+                    <label class="field-label">Dosage</label>
+                    <input class="glass-input" id="remDosage" placeholder="e.g. 1 chew" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">Frequency</label>
+                    <select class="glass-select" id="remFreq">
+                      <option>Daily</option>
+                      <option>Twice Daily</option>
+                      <option>Weekly</option>
+                      <option selected>Monthly</option>
+                      <option>Annual</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">Next Due / Refills</label>
+                    <div style="display:flex; gap:6px;">
+                      <input class="glass-input" id="remDue" type="date" />
+                      <input class="glass-input" id="remRefills" type="number" min="0" value="2" style="width:62px;" title="Refills left" />
+                    </div>
+                  </div>
+                </div>
+                <button type="submit" class="btn-primary btn-sm">+ Add Reminder</button>
+              </form>
+              <div id="remindersList" class="timeline-list scroll-area"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subtab: Digital Health Records & Weight Chart -->
+        <div class="subtab-panel" id="w-records" style="display:none;">
+          <div class="grid-2">
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Weight Trend Chart</h3>
+                <span class="tag tag-mint">Auto-updated</span>
+              </div>
+              <div id="weightChartBox" class="form-section-box" style="min-height:175px; display:flex; align-items:center; justify-content:center;"></div>
+
+              <form id="recordForm" class="form-section-box" style="margin-bottom:0;">
+                <div class="form-section-title">Upload Certificate, Lab Report or Weight</div>
+                <div class="grid-2">
+                  <div class="field-group">
+                    <label class="field-label">Record Type</label>
+                    <select class="glass-select" id="recType">
+                      <option>Vaccination Certificate</option>
+                      <option>Lab Report</option>
+                      <option>Surgery Summary</option>
+                      <option>Prescription</option>
+                      <option>Weight Check</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">Title</label>
+                    <input class="glass-input" id="recTitle" required placeholder="e.g. Rabies Certificate 2026" />
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field-group">
+                    <label class="field-label">Date</label>
+                    <input class="glass-input" id="recDate" type="date" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">Weight (kg, optional)</label>
+                    <input class="glass-input" id="recWeight" type="number" step="0.05" placeholder="e.g. 29.5" />
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label class="field-label">Clinical Notes</label>
+                  <textarea class="glass-textarea" id="recNotes" rows="2" placeholder="Vet findings, batch #, recovery notes..."></textarea>
+                </div>
+                <div class="field-group">
+                  <label class="field-label">Attach File / Image (optional)</label>
+                  <input class="glass-input" id="recFile" type="file" accept="image/*,.pdf,.txt" />
+                </div>
+                <button type="submit" class="btn-primary btn-sm">💾 Save Health Record</button>
+              </form>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Digital Health Vault</h3>
+                <span class="tag">Stored Locally</span>
+              </div>
+              <div id="recordsList" class="timeline-list scroll-area" style="max-height:540px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subtab: Nutrition & Post-Visit Care -->
+        <div class="subtab-panel" id="w-nutrition" style="display:none;">
+          <div class="grid-2">
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Personalized Nutrition &amp; Portions</h3>
+                <button class="btn-soft btn-sm" id="btnRecalcNutrition">Recalculate</button>
+              </div>
+              <div id="nutritionOutput" class="glass-card" style="padding:16px; line-height:1.58; font-size:0.88rem;"></div>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Post-Visit Recovery Protocols</h3>
+                <span class="tag">Clinic Policy</span>
+              </div>
+              <div id="postVisitList" class="timeline-list scroll-area"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subtab: Symptom & Habit Timeline -->
+        <div class="subtab-panel" id="w-habits" style="display:none;">
+          <div class="grid-2">
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Log Daily Symptom or Habit</h3>
+              </div>
+              <form id="habitForm">
+                <div class="grid-2">
+                  <div class="field-group">
+                    <label class="field-label">Category</label>
+                    <select class="glass-select" id="habCategory">
+                      <option>Meals &amp; Digestion</option>
+                      <option>Activity &amp; Sleep</option>
+                      <option>Mood &amp; Energy</option>
+                      <option>Stool / Urination</option>
+                      <option>Medication Reaction</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">Mood</label>
+                    <select class="glass-select" id="habMood">
+                      <option>Playful &amp; Bright</option>
+                      <option>Calm</option>
+                      <option>Tired / Quiet</option>
+                      <option>Anxious / Restless</option>
+                      <option>Irritable / Pain Guarding</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field-group">
+                    <label class="field-label">Appetite</label>
+                    <select class="glass-select" id="habAppetite">
+                      <option>Eager (100%)</option>
+                      <option>Normal</option>
+                      <option>Picky / Partial</option>
+                      <option>Refused Food</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">Stool / Droppings</label>
+                    <select class="glass-select" id="habStool">
+                      <option>Firm / Normal</option>
+                      <option>Soft</option>
+                      <option>Watery / Diarrhea</option>
+                      <option>Hard / Constipated</option>
+                      <option>None Observed</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label class="field-label">What happened?</label>
+                  <textarea class="glass-textarea" id="habSummary" required rows="2" placeholder="Meals, sleep hours, walks, sneezing, etc."></textarea>
+                </div>
+                <div class="field-group">
+                  <label class="field-label">Reactions / Triggers (optional)</label>
+                  <input class="glass-input" id="habReactions" placeholder="e.g. Itchy paws after grass, mild sleepiness after dose" />
+                </div>
+                <button type="submit" class="btn-primary btn-sm">+ Log to Timeline</button>
+              </form>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Habit &amp; Symptom Pattern Timeline</h3>
+              </div>
+              <div id="habitsList" class="timeline-list scroll-area"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================== TAB 4: BEHAVIOR & TRAINING ===================== -->
+      <section class="tab-view" id="tab-behavior">
+        <div class="grid-2">
+          <!-- Left Column: Behavior Triage + Breed & Age Guidance -->
+          <div style="display:flex; flex-direction:column; gap:16px;">
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Behavior Triage (Normal vs. Pain / Illness)</h3>
+              </div>
+              <form id="behaviorTriageForm">
+                <div class="field-group">
+                  <label class="field-label">Describe the behavior</label>
+                  <input class="glass-input" id="btDesc" required placeholder="e.g. Sudden growling when picked up, litter box accidents, chewing shoes" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label">How did it start?</label>
+                  <select class="glass-select" id="btOnset">
+                    <option>Gradual / always done this</option>
+                    <option>Sudden overnight change</option>
+                    <option>After household change / stress</option>
+                  </select>
+                </div>
+                <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:12px; font-size:0.83rem;">
+                  <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                    <input type="checkbox" id="btTouch" /> Flinches or reacts when touched
+                  </label>
+                  <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                    <input type="checkbox" id="btAppetite" /> Appetite / sleep / bathroom also changed
+                  </label>
+                </div>
+                <button type="submit" class="btn-primary btn-sm">Analyze Behavior</button>
+              </form>
+              <div id="behaviorTriageResult" style="margin-top:12px;"></div>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Breed-Specific &amp; Age-Stage Guidance</h3>
+              </div>
+              <div id="breedAgeGuidanceBox" style="font-size:0.85rem; line-height:1.55;"></div>
+            </div>
+          </div>
+
+          <!-- Right Column: Positive Reinforcement Plans & Behavior History -->
+          <div style="display:flex; flex-direction:column; gap:16px;">
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Positive-Reinforcement Training Plans</h3>
+                <span class="tag tag-mint">Force-Free</span>
+              </div>
+              <div id="trainingPlansList" class="timeline-list scroll-area" style="max-height:360px;"></div>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Behavior &amp; Trigger History</h3>
+              </div>
+              <form id="behaviorLogForm" class="form-section-box">
+                <div class="grid-2">
+                  <input class="glass-input" id="blTitle" required placeholder="Behavior / training milestone" />
+                  <input class="glass-input" id="blTrigger" placeholder="Trigger or distraction" />
+                </div>
+                <div style="display:flex; gap:8px; margin-top:8px;">
+                  <input class="glass-input" id="blOutcome" placeholder="Outcome &amp; preference (e.g. loved freeze-dried liver)" />
+                  <button type="submit" class="btn-primary btn-sm">Log</button>
+                </div>
+              </form>
+              <div id="behaviorHistoryList" class="timeline-list scroll-area" style="max-height:240px;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================== TAB 5: SAFETY, VET HANDOFF & PRIVACY ===================== -->
+      <section class="tab-view" id="tab-safety">
+        <div class="grid-2">
+          <!-- Left Column: Vet-Reviewed Knowledge Base & Emergency Directory -->
+          <div style="display:flex; flex-direction:column; gap:16px;">
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Vet-Reviewed Knowledge Base</h3>
+                <span class="tag">Source-Backed</span>
+              </div>
+              <input class="glass-input" id="kbSearchInput" placeholder="Search veterinary articles (e.g. rabbit stasis, cat urinary, fish ammonia, post-op)..." style="margin-bottom:12px;" />
+              <div id="kbArticlesList" class="timeline-list scroll-area" style="max-height:310px;"></div>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">24-Hour Emergency Clinics &amp; Hotlines</h3>
+              </div>
+              <div id="emergencyDirectoryList" class="timeline-list scroll-area" style="max-height:270px;"></div>
+            </div>
+          </div>
+
+          <!-- Right Column: Vet Handoff Queue & Privacy Controls -->
+          <div style="display:flex; flex-direction:column; gap:16px;">
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Human Override &amp; Vet Handoff Queue</h3>
+                <button class="btn-primary btn-sm" id="btnTriggerHandoffTab">+ Send Case to Vet</button>
+              </div>
+              <div id="vetHandoffsList" class="timeline-list scroll-area" style="max-height:260px;"></div>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Privacy &amp; Data Controls</h3>
+                <span class="tag tag-mint">Owner Controlled</span>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:10px; font-size:0.85rem;">
+                <label class="timeline-item" style="cursor:pointer; align-items:center;">
+                  <div>
+                    <strong>Personalized History Context</strong>
+                    <div style="font-size:0.76rem; color:var(--ink-muted);">Use pet's allergies, past symptoms, and logs in AI responses</div>
+                  </div>
+                  <input type="checkbox" class="glass-switch" id="privPersonalize" checked />
+                </label>
+                <label class="timeline-item" style="cursor:pointer; align-items:center;">
+                  <div>
+                    <strong>Photo Check Retention</strong>
+                    <div style="font-size:0.76rem; color:var(--ink-muted);">Store uploaded skin/ear/eye/stool images in chat history</div>
+                  </div>
+                  <input type="checkbox" class="glass-switch" id="privPhoto" checked />
+                </label>
+                <label class="timeline-item" style="cursor:pointer; align-items:center;">
+                  <div>
+                    <strong>Allow Veterinarian Handoff Sharing</strong>
+                    <div style="font-size:0.76rem; color:var(--ink-muted);">Permit exporting case summaries to a human veterinarian</div>
+                  </div>
+                  <input type="checkbox" class="glass-switch" id="privVetShare" checked />
+                </label>
+              </div>
+
+              <div class="danger-zone-box">
+                <div class="form-section-title" style="color:#be123c; margin-bottom:8px;">Data Export &amp; Deletion</div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button class="btn-glass btn-sm" id="btnExportPetJson">⬇️ Export Active Pet JSON</button>
+                  <button class="btn-danger btn-sm" id="btnWipePetHistory">🗑️ Wipe Pet History</button>
+                  <button class="btn-danger btn-sm" id="btnDeleteActivePet">❌ Delete Pet Profile</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ===================== MODAL: STRUCTURED SYMPTOM TRIAGE ===================== -->
+  <div class="modal-overlay" id="triageModal">
+    <div class="modal-card glass-panel-strong">
+      <div class="section-header">
+        <h3 class="section-title">🩺 Structured Symptom Triage</h3>
+        <button class="btn-glass btn-sm" data-close="triageModal">✕</button>
+      </div>
+      <form id="triageForm">
+        <div class="field-group">
+          <label class="field-label">Main Symptom / Concern</label>
+          <input class="glass-input" id="trChief" required placeholder="e.g. Vomited twice this morning, mild shivering" />
+        </div>
+        <div class="grid-2">
+          <div class="field-group">
+            <label class="field-label">1. Appetite</label>
+            <select class="glass-select" id="trAppetite">
+              <option>Normal</option>
+              <option>Eating less than usual</option>
+              <option>Refusing treats &amp; meals</option>
+              <option>Refusing all food &gt; 24h</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">2. Drinking / Hydration</label>
+            <select class="glass-select" id="trDrinking">
+              <option>Normal</option>
+              <option>Drinking slightly less</option>
+              <option>Not drinking / dehydrated</option>
+              <option>Excessive sudden thirst</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field-group">
+            <label class="field-label">3. Bathroom Habits (Stool/Urine)</label>
+            <select class="glass-select" id="trBathroom">
+              <option>Normal</option>
+              <option>Soft stool / mild diarrhea</option>
+              <option>Repeated vomiting / watery diarrhea</option>
+              <option>Blood in stool/vomit</option>
+              <option>Straining with no urine</option>
+              <option>No poop &gt; 12h (rabbit/small mammal)</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">4. Energy Level</label>
+            <select class="glass-select" id="trEnergy">
+              <option>Normal</option>
+              <option>Mildly quiet / tired</option>
+              <option>Very lethargic / hiding</option>
+              <option>Unresponsive / collapsed</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field-group">
+            <label class="field-label">5. Visible Injuries / Physical Signs</label>
+            <select class="glass-select" id="trInjuries">
+              <option>None</option>
+              <option>Red skin / ear scratching / eye squint</option>
+              <option>Limping / mild swelling</option>
+              <option>Active bleeding / deep wound</option>
+              <option>Difficulty breathing / pale gums</option>
+              <option>Suspected fracture / unable to stand</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">6. Current Medications / Exposures</label>
+            <input class="glass-input" id="trMeds" placeholder="e.g. Ate dark chocolate, or took Apoquel" />
+          </div>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="btn-glass" data-close="triageModal">Cancel</button>
+          <button type="submit" class="btn-primary">Classify Urgency (Now / Soon / Monitor)</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: LLM INTEGRATION SETTINGS ===================== -->
+  <div class="modal-overlay" id="llmModal">
+    <div class="modal-card glass-panel-strong">
+      <div class="section-header">
+        <h3 class="section-title">🧠 LLM Model Integration</h3>
+        <button class="btn-glass btn-sm" data-close="llmModal">✕</button>
+      </div>
+      <p style="font-size:0.84rem; color:var(--ink-secondary); margin-top:0;">
+        Choose an LLM provider to power personalized, vet-knowledge-grounded answers and photo analysis. The <strong>Built-in Vet-Reviewed Clinical Engine</strong> works offline with zero API keys required.
+      </p>
+      <form id="llmSettingsForm">
+        <div class="grid-2">
+          <div class="field-group">
+            <label class="field-label">Provider</label>
+            <select class="glass-select" id="llmProvider">
+              <option value="builtin">Built-in Vet-Reviewed Clinical Engine (Instant / Offline)</option>
+              <option value="gemini">Google Gemini (Multimodal Vision + Text)</option>
+              <option value="openai">OpenAI GPT (Multimodal Vision + Text)</option>
+              <option value="anthropic">Anthropic Claude (Multimodal Vision + Text)</option>
+              <option value="ollama">Local Ollama LLM (Private Localhost)</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Model Name</label>
+            <input class="glass-input" id="llmModel" placeholder="e.g. gemini-2.5-flash, gpt-4o-mini, llama3.2" />
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label">API Key (stored locally in SQLite, never shared)</label>
+          <input class="glass-input" id="llmApiKey" type="password" placeholder="Paste API key or leave blank to keep existing / env var" />
+          <small id="llmKeyHint" style="color:var(--ink-muted); font-size:0.75rem;"></small>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Ollama Endpoint URL (only for Ollama)</label>
+          <input class="glass-input" id="llmOllamaUrl" value="http://localhost:11434/api/chat" />
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="btn-glass" data-close="llmModal">Close</button>
+          <button type="submit" class="btn-primary">Save LLM Configuration</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: HUMAN VET HANDOFF ===================== -->
+  <div class="modal-overlay" id="handoffModal">
+    <div class="modal-card glass-panel-strong">
+      <div class="section-header">
+        <h3 class="section-title">👩‍⚕️ Vet / Support Handoff</h3>
+        <button class="btn-glass btn-sm" data-close="handoffModal">✕</button>
+      </div>
+      <form id="handoffForm">
+        <div class="grid-2">
+          <div class="field-group">
+            <label class="field-label">Urgency</label>
+            <select class="glass-select" id="hoUrgency">
+              <option value="Now">Now (Immediate ER Attention)</option>
+              <option value="Soon" selected>Soon (Within 24–48h)</option>
+              <option value="Monitor">Routine / Non-Urgent Advice</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Reason for Human Vet Review</label>
+            <input class="glass-input" id="hoReason" required value="Owner requested veterinarian review of symptoms & history" />
+          </div>
+        </div>
+        <button type="submit" class="btn-primary">Generate Clinical Summary &amp; Queue Handoff</button>
+      </form>
+      <div id="handoffPreviewBox" style="margin-top:14px;"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="/js/pet-icons.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
