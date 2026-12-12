@@ -14,6 +14,8 @@
     pets: [],
     petData: {},
     settings: {},
+    networkUrls: [],
+    imageEngine: '',
     activePetId: null,
     explorerSpecies: 'dog',
     formSpecies: 'dog',
@@ -117,6 +119,8 @@
     state.pets = data.pets;
     state.petData = data.pet_data;
     state.settings = data.settings;
+    state.networkUrls = data.network_urls || [];
+    state.imageEngine = data.image_engine || '';
 
     if (!preservePetId || !state.pets.some((p) => p.id === state.activePetId)) {
       state.activePetId = state.pets[0]?.id || null;
@@ -138,9 +142,14 @@
   // ---------- Sidebar & Topbar ----------
   function renderSidebarPets() {
     const list = $('#sidebarPetList');
+    const mobileSel = $('#mobilePetSelect');
     if (!state.pets.length) {
       list.innerHTML = `<div style="font-size:0.8rem; color:var(--ink-muted); padding:6px;">No pets yet. Add one!</div>`;
+      if (mobileSel) mobileSel.innerHTML = `<option value="">No pets</option>`;
       return;
+    }
+    if (mobileSel) {
+      mobileSel.innerHTML = state.pets.map((p) => `<option value="${p.id}" ${p.id === state.activePetId ? 'selected' : ''}>🐾 ${escapeHtml(p.name)}</option>`).join('');
     }
     list.innerHTML = state.pets.map((p) => {
       const spLabel = state.catalog[p.species]?.label || p.species;
@@ -195,6 +204,7 @@
       openai: `LLM: OpenAI (${state.settings.llm_model || 'gpt-4o-mini'})`,
       anthropic: `LLM: Claude (${state.settings.llm_model || 'claude-3-5-sonnet'})`,
       ollama: `LLM: Ollama (${state.settings.llm_model || 'llama3.2'})`,
+      openai_compatible: `LLM: Custom (${state.settings.llm_model || 'custom-llm'})`,
     };
     $('#llmStatusLabel').textContent = labels[prov] || labels.builtin;
     $('#llmProvider').value = prov;
@@ -203,6 +213,13 @@
     $('#llmKeyHint').textContent = state.settings.llm_api_key_masked
       ? `Saved key: ${state.settings.llm_api_key_masked} (leave blank to keep)`
       : 'No key saved yet (environment variables GEMINI_API_KEY / OPENAI_API_KEY also supported).';
+    const lanBox = $('#lanUrlsBox');
+    if (lanBox) {
+      lanBox.innerHTML = state.networkUrls.length
+        ? state.networkUrls.map((u) => `<div><code>${escapeHtml(u)}</code></div>`).join('') +
+          `<div style="margin-top:4px; font-size:0.74rem; color:var(--ink-muted);">Image Analyzer: ${escapeHtml(state.imageEngine || 'Built-in')}</div>`
+        : '<code>http://127.0.0.1:8080</code>';
+    }
   }
 
   // ---------- Chat & Triage ----------
@@ -346,13 +363,13 @@
   }
 
   function handlePhotoSelect(file) {
-    if (!file) return;
+    if (!file || !file.type.startsWith('image/')) return;
     const reader = new FileReader();
     reader.onload = (e) => {
-      // Resize large images gracefully on a canvas so uploads stay fast
+      // High-clarity smart resize (up to 1024px) for skin/eye/ear/stool detail
       const img = new Image();
       img.onload = () => {
-        const maxDim = 760;
+        const maxDim = 1024;
         let { width, height } = img;
         if (width > maxDim || height > maxDim) {
           const scale = maxDim / Math.max(width, height);
@@ -363,8 +380,11 @@
         canvas.width = width;
         canvas.height = height;
         canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-        state.pendingImageDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        state.pendingImageDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        const kbSize = Math.max(1, Math.round((state.pendingImageDataUrl.length * 0.75) / 1024));
         $('#photoPreviewImg').src = state.pendingImageDataUrl;
+        const metaEl = $('#photoPreviewMeta');
+        if (metaEl) metaEl.textContent = `${width}×${height} • ${kbSize} KB`;
         $('#photoPreviewBar').classList.add('visible');
       };
       img.src = e.target.result;
@@ -849,19 +869,58 @@
       populatePetForm(null);
     });
     $('#btnNewPetReset').addEventListener('click', () => populatePetForm(null));
+    $('#mobilePetSelect')?.addEventListener('change', (e) => {
+      const pid = Number(e.target.value);
+      if (!pid) return;
+      state.activePetId = pid;
+      renderAll();
+      showToast(`Switched to ${getActivePet()?.name}`);
+    });
     $('#btnGotoHabitsSide').addEventListener('click', () => {
       $$('.nav-item').find((b) => b.dataset.tab === 'wellness').click();
       $$('#wellnessSubtabs .subtab-btn').find((b) => b.dataset.subtab === 'w-habits').click();
     });
 
-    // Chat send & photo
+    // Chat send, auto-grow, drag-drop & clipboard paste photo
     $('#btnSendChat').addEventListener('click', () => sendChatMessage());
-    $('#chatInput').addEventListener('keydown', (e) => {
+    const chatInp = $('#chatInput');
+    chatInp.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         sendChatMessage();
+        chatInp.style.height = 'auto';
       }
     });
+    chatInp.addEventListener('input', () => {
+      chatInp.style.height = 'auto';
+      chatInp.style.height = Math.min(110, chatInp.scrollHeight) + 'px';
+    });
+    chatInp.addEventListener('paste', (e) => {
+      const items = Array.from(e.clipboardData?.items || []);
+      const imgItem = items.find((i) => i.type.startsWith('image/'));
+      if (imgItem) {
+        handlePhotoSelect(imgItem.getAsFile());
+        showToast('Photo pasted for visual check');
+      }
+    });
+    const chatBox = $('.chat-box');
+    if (chatBox) {
+      ['dragenter', 'dragover'].forEach((ev) => chatBox.addEventListener(ev, (e) => {
+        e.preventDefault();
+        chatBox.classList.add('drag-over');
+      }));
+      ['dragleave', 'drop'].forEach((ev) => chatBox.addEventListener(ev, (e) => {
+        e.preventDefault();
+        chatBox.classList.remove('drag-over');
+      }));
+      chatBox.addEventListener('drop', (e) => {
+        const file = e.dataTransfer?.files?.[0];
+        if (file && file.type.startsWith('image/')) {
+          handlePhotoSelect(file);
+          showToast('Photo attached via drag & drop');
+        }
+      });
+    }
     $$('.quick-chip').forEach((c) => c.addEventListener('click', () => sendChatMessage(c.dataset.prompt)));
     $('#chatPhotoInput').addEventListener('change', (e) => handlePhotoSelect(e.target.files[0]));
     $('#btnRemovePhoto').addEventListener('click', clearPendingPhoto);
@@ -1078,9 +1137,28 @@
             <button type="button" class="btn-soft btn-sm" id="btnCopyHandoff">📋 Copy Summary</button>
           </div>
         `;
-        $('#btnCopyHandoff').addEventListener('click', () => {
-          navigator.clipboard?.writeText(res.handoff.summary_text);
-          showToast('Clinical handoff summary copied');
+        $('#btnCopyHandoff').addEventListener('click', async () => {
+          const txt = res.handoff.summary_text;
+          let copied = false;
+          try {
+            if (navigator.clipboard && window.isSecureContext) {
+              await navigator.clipboard.writeText(txt);
+              copied = true;
+            }
+          } catch (_) {}
+          if (!copied) {
+            try {
+              const ta = document.createElement('textarea');
+              ta.value = txt;
+              ta.style.position = 'fixed';
+              ta.style.opacity = '0';
+              document.body.appendChild(ta);
+              ta.select();
+              copied = document.execCommand('copy');
+              ta.remove();
+            } catch (_) {}
+          }
+          showToast(copied ? 'Clinical handoff summary copied' : 'Summary ready to select & copy');
         });
         await loadBootstrap();
       } catch (err) {

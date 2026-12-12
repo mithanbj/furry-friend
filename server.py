@@ -11,15 +11,24 @@ import base64
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import mimetypes
 import os
 import re
+import socket
 import sqlite3
+import struct
 import threading
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
+
+try:
+    from PIL import Image, ImageFilter, ImageStat
+    HAS_PIL = True
+except ImportError:
+    HAS_PIL = False
 
 from knowledge_base import (
     EMERGENCY_DIRECTORY,
@@ -41,6 +50,108 @@ DB_LOCK = threading.Lock()
 
 def now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def get_lan_urls(port: int) -> list[str]:
+    """Return accessible localhost and LAN IPv4 URLs for sharing across devices."""
+    urls = [f"http://127.0.0.1:{port}"]
+    seen = {"127.0.0.1"}
+    try:
+        # Discover primary outbound interface IP without sending network packets
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        ip = s.getsockname()[0]
+        s.close()
+        if ip and ip not in seen and not ip.startswith("127."):
+            seen.add(ip)
+            urls.append(f"http://{ip}:{port}")
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and ip not in seen and not ip.startswith("127."):
+                seen.add(ip)
+                urls.append(f"http://{ip}:{port}")
+    except Exception:
+        pass
+    return urls
+
+
+def analyze_uploaded_image(image_data_url: str, body_area: str = "") -> dict | None:
+    """
+    Analyze uploaded pet photo bytes for resolution, exposure, sharpness,
+    and center-ROI color cues (erythema/redness, warm yellow discharge, dark debris).
+    Uses Pillow when installed, with pure-Python header fallback for portability.
+    """
+    if not image_data_url or not image_data_url.startswith("data:") or ";base64," not in image_data_url:
+        return None
+    try:
+        _, b64_part = image_data_url.split(";base64,", 1)
+        raw = base64.b64decode(b64_part)
+    except Exception:
+        return None
+
+    size_kb = round(len(raw) / 1024.0, 1)
+    width, height = 0, 0
+    brightness = None
+    sharpness = None
+    visual_notes = []
+    quality_tips = []
+
+    if HAS_PIL:
+        try:
+            img = Image.open(io.BytesIO(raw)).convert("RGB")
+            width, height = img.size
+            gray = img.convert("L")
+            stat_l = ImageStat.Stat(gray)
+            brightness = round(stat_l.mean[0], 1)
+
+            edges = gray.filter(ImageFilter.FIND_EDGES)
+            sharpness = round(ImageStat.Stat(edges).stddev[0], 1)
+
+            # Inspect central region of interest (middle 50%) for visual color telemetry
+            cw, ch = max(1, width // 4), max(1, height // 4)
+            roi = img.crop((cw, ch, max(cw + 1, width - cw), max(ch + 1, height - ch)))
+            r_m, g_m, b_m = ImageStat.Stat(roi).mean
+            if r_m > g_m * 1.28 and r_m > b_m * 1.28 and r_m > 95:
+                visual_notes.append("Noticeable pink/red color prominence detected in the focal area (may reflect irritation, inflammation, or vascular warmth—confirm in person).")
+            elif r_m > 125 and g_m > 110 and b_m < g_m * 0.78 and r_m <= g_m * 1.28:
+                visual_notes.append("Warm yellow/amber tones detected in center ROI (worth checking for crusting, wax, or exudate).")
+            elif (r_m + g_m + b_m) / 3.0 < 60:
+                visual_notes.append("Dark pigments/shadows dominate the center focal region (could be dark coat, debris, or low lighting).")
+        except Exception:
+            pass
+    else:
+        # Pure-Python PNG dimension fallback for zero-dependency portability
+        if raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 24:
+            width, height = struct.unpack(">II", raw[16:24])
+
+    if width and height and (width < 280 or height < 280):
+        quality_tips.append("Resolution is low; move slightly closer and capture at higher detail if safe.")
+    if brightness is not None:
+        if brightness < 52:
+            quality_tips.append("Photo appears quite dark—retake in bright natural daylight without harsh flash.")
+        elif brightness > 228:
+            quality_tips.append("Photo is slightly overexposed—avoid direct flash glare to preserve skin/eye detail.")
+    if sharpness is not None and sharpness < 7.5:
+        quality_tips.append("Image looks slightly soft/blurry—tap to focus on the affected area before snapping.")
+
+    quality_label = "Clear & Well-Lit"
+    if quality_tips:
+        quality_label = "Usable (Lighting/Focus Tip Available)"
+
+    return {
+        "body_area": (body_area or "general").lower(),
+        "width": width,
+        "height": height,
+        "size_kb": size_kb,
+        "brightness": brightness,
+        "sharpness": sharpness,
+        "quality_label": quality_label,
+        "quality_tips": quality_tips,
+        "visual_notes": visual_notes,
+    }
 
 
 def get_conn() -> sqlite3.Connection:
@@ -421,23 +532,34 @@ def get_pet_context(conn: sqlite3.Connection, pet_id: int) -> dict | None:
     }
 
 
-def build_system_prompt(ctx: dict, articles: list[dict], red_flags: list[dict], personalize: bool, body_area: str = "") -> str:
+def build_system_prompt(
+    ctx: dict,
+    articles: list[dict],
+    red_flags: list[dict],
+    personalize: bool,
+    body_area: str = "",
+    image_analysis: dict | None = None,
+) -> str:
     pet = ctx["pet"]
     breed_info = ctx["breed_info"]
-    species_label = ctx["species_info"].get("label", pet["species"])
+    species_info = ctx["species_info"]
+    species_label = species_info.get("label", pet["species"])
+    stage_note = species_info.get("life_stages", {}).get(pet.get("age_stage", "adult"), "")
 
     lines = [
-        "You are Furry Friend, a warm, clinically careful veterinary triage & pet care AI assistant.",
-        "SAFETY RULES:",
-        "1. Always state clearly when appropriate that you provide general guidance and CANNOT diagnose or prescribe medications.",
-        "2. If urgent red flags are present, put emergency action FIRST (recommend immediate 24-hour ER vet care).",
-        "3. Classify symptom urgency explicitly as one of: **Now**, **Soon**, or **Monitor**.",
-        "4. Ground your answer in the Vet-Reviewed Knowledge Base excerpts provided below and avoid guessing dosages for prescription drugs.",
-        "5. Keep formatting scannable with crisp bullet points and plain language.",
+        "You are Furry Friend, a warm, clinically rigorous veterinary triage & pet care AI assistant.",
+        "RESPONSE FORMAT & CLINICAL SAFETY RULES:",
+        "1. Start with a crisp header: `### Urgency Classification: **Now**` (or **Soon** / **Monitor**).",
+        "2. Organize your reply into scannable sections: **Personalized Assessment**, **Practical Care Steps**, and **When to Escalate to a Vet**.",
+        "3. Explicitly reference the active pet's species, breed watchouts, weight, allergies, and current medications whenever relevant.",
+        "4. Cross-check any suggested treats/supplements/care against the pet's documented allergies and medications. NEVER recommend human NSAIDs/acetaminophen.",
+        "5. If urgent red flags are present, put immediate 24-hour emergency action FIRST.",
+        "6. Ground recommendations in the Vet-Reviewed Knowledge Base references below; never guess prescription dosages.",
+        "7. End with a brief medical disclaimer noting this is educational guidance and cannot diagnose or prescribe.",
     ]
 
     if personalize:
-        lines.append("\nACTIVE PET PROFILE & HISTORY (Personalize your answer directly to this pet):")
+        lines.append("\nACTIVE PET DOSSIER (Personalize directly to this animal):")
         lines.append(
             f"- Name: {pet['name']} | Species: {species_label} | Breed: {breed_info.get('name', pet['breed'])} | "
             f"Age: {pet['age_years']} yrs ({pet['age_stage']}) | Weight: {pet['weight_kg']} kg"
@@ -447,7 +569,9 @@ def build_system_prompt(ctx: dict, articles: list[dict], red_flags: list[dict], 
         lines.append(f"- Current Medications: {pet['medications'] or 'None reported'}")
         lines.append(f"- Diet / Food: {pet['food'] or 'Not specified'} | Activity: {pet['activity_level']} | Lifestyle: {pet['lifestyle']}")
         if breed_info.get("watchouts"):
-            lines.append(f"- Breed Watchouts: {breed_info['watchouts']}")
+            lines.append(f"- Breed Predispositions: {breed_info['watchouts']}")
+        if stage_note:
+            lines.append(f"- Life-Stage Context: {stage_note}")
         if ctx["habits"]:
             lines.append("- Recent Habit & Symptom Logs:")
             for h in ctx["habits"][:4]:
@@ -461,8 +585,16 @@ def build_system_prompt(ctx: dict, articles: list[dict], red_flags: list[dict], 
             for r in ctx["reminders"][:4]:
                 lines.append(f"  * {r['title']} ({r['dosage']}, {r['frequency']}, due {r['next_due']})")
 
-    if body_area:
-        lines.append(f"\nPHOTO CHECK FOCUS AREA: {body_area.upper()}. Provide preliminary visual observations (redness, discharge, symmetry, swelling, texture) and clarify that photos cannot replace an in-person exam or lab test.")
+    if body_area or image_analysis:
+        area_str = (body_area or "general").upper()
+        lines.append(f"\nPHOTO CHECK FOCUS AREA: {area_str}. Inspect visible signs (redness/erythema, swelling, discharge, symmetry, hair loss, crusting, tartar, stool consistency) and clarify photos cannot replace physical examination or cytology.")
+        if image_analysis:
+            lines.append(
+                f"- Image Telemetry: {image_analysis['width']}x{image_analysis['height']}px ({image_analysis['size_kb']} KB), "
+                f"Quality: {image_analysis['quality_label']}"
+            )
+            for vn in image_analysis.get("visual_notes", []):
+                lines.append(f"- Visual ROI Cue: {vn}")
 
     if red_flags:
         lines.append("\nDETECTED RED FLAGS (CRITICAL): " + ", ".join(rf["category"] for rf in red_flags))
@@ -475,12 +607,11 @@ def build_system_prompt(ctx: dict, articles: list[dict], red_flags: list[dict], 
 
 
 def call_external_llm(settings: dict, system_prompt: str, history: list[dict], user_message: str, image_data_url: str = "") -> tuple[str | None, str | None]:
-    """Call configured LLM provider (Gemini, OpenAI, Anthropic, or Ollama). Returns (text, error)."""
+    """Call configured LLM provider (Gemini, OpenAI, Anthropic, Ollama, or OpenAI-compatible). Returns (text, error)."""
     provider = settings.get("llm_provider", "builtin")
     model = settings.get("llm_model", "").strip()
     api_key = settings.get("llm_api_key", "").strip()
 
-    # Allow environment fallbacks if user didn't enter key in UI
     if not api_key:
         if provider == "gemini":
             api_key = os.environ.get("GEMINI_API_KEY", "")
@@ -488,11 +619,12 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
             api_key = os.environ.get("OPENAI_API_KEY", "")
         elif provider == "anthropic":
             api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        elif provider == "openai_compatible":
+            api_key = os.environ.get("LLM_API_KEY", "")
 
     if provider == "builtin":
         return None, None
 
-    # Parse optional base64 image
     img_mime = ""
     img_b64 = ""
     if image_data_url and image_data_url.startswith("data:") and ";base64," in image_data_url:
@@ -517,7 +649,7 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
             payload = {
                 "system_instruction": {"parts": [{"text": system_prompt}]},
                 "contents": contents,
-                "generationConfig": {"temperature": 0.35, "maxOutputTokens": 900},
+                "generationConfig": {"temperature": 0.3, "maxOutputTokens": 1400},
             }
             req = urllib.request.Request(
                 url,
@@ -525,15 +657,21 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=35) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            text = data["candidates"][0]["content"]["parts"][0]["text"]
-            return text, None
+            candidates = data.get("candidates") or []
+            if not candidates or not candidates[0].get("content", {}).get("parts"):
+                return None, "Gemini returned an empty/filtered response; using built-in vet-reviewed clinical engine."
+            return candidates[0]["content"]["parts"][0].get("text", ""), None
 
-        elif provider == "openai":
-            if not api_key:
+        elif provider in ("openai", "openai_compatible"):
+            is_compat = provider == "openai_compatible"
+            endpoint = settings.get("ollama_url", "").strip() if is_compat else "https://api.openai.com/v1/chat/completions"
+            if is_compat and not endpoint:
+                return None, "Custom OpenAI-compatible endpoint URL not configured; using built-in engine."
+            if not is_compat and not api_key:
                 return None, "OpenAI API key not configured; using built-in vet-reviewed clinical engine."
-            m = model or "gpt-4o-mini"
+            m = model or ("llama-3.3-70b-versatile" if is_compat else "gpt-4o-mini")
             messages = [{"role": "system", "content": system_prompt}]
             for h in history[-6:]:
                 messages.append({"role": "user" if h["role"] == "user" else "assistant", "content": h["content"]})
@@ -547,14 +685,17 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
                 })
             else:
                 messages.append({"role": "user", "content": user_message})
-            payload = {"model": m, "messages": messages, "temperature": 0.35, "max_tokens": 900}
+            payload = {"model": m, "messages": messages, "temperature": 0.3, "max_tokens": 1400}
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
             req = urllib.request.Request(
-                "https://api.openai.com/v1/chat/completions",
+                endpoint,
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+                headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=35) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             return data["choices"][0]["message"]["content"], None
 
@@ -575,7 +716,7 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
                 })
             else:
                 messages.append({"role": "user", "content": user_message})
-            payload = {"model": m, "system": system_prompt, "messages": messages, "max_tokens": 900}
+            payload = {"model": m, "system": system_prompt, "messages": messages, "max_tokens": 1400}
             req = urllib.request.Request(
                 "https://api.anthropic.com/v1/messages",
                 data=json.dumps(payload).encode("utf-8"),
@@ -586,7 +727,7 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
                 },
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=35) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             return data["content"][0]["text"], None
 
@@ -607,7 +748,7 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=35) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             return data.get("message", {}).get("content", ""), None
 
@@ -625,131 +766,184 @@ def generate_builtin_clinical_response(
     personalize: bool,
     body_area: str = "",
     has_image: bool = False,
+    image_analysis: dict | None = None,
 ) -> tuple[str, str]:
     """
     Built-in Vet-Reviewed Clinical Response Engine (zero external key required).
-    Tailors guidance to pet species, breed, weight, allergies, meds, habit history, and photo area.
-    Returns (response_markdown, urgency_level).
+    Synthesizes pet profile, breed watchouts, allergies, meds, habit history,
+    follow-up context, and image telemetry into structured clinical guidance.
     """
     pet = ctx["pet"]
     breed_info = ctx["breed_info"]
+    species_info = ctx["species_info"]
     species = pet["species"]
-    species_label = ctx["species_info"].get("label", species)
+    species_label = species_info.get("label", species)
+    breed_name = breed_info.get("name", pet["breed"])
     q = (user_message or "").lower()
+
+    # Carry forward context on short follow-up questions
+    if len(q.split()) <= 6 and ctx.get("history"):
+        prev_user_msgs = [h["content"].lower() for h in ctx["history"] if h["role"] == "user"]
+        if prev_user_msgs:
+            q = f"{q} {prev_user_msgs[-1]}"
 
     # 1. Emergency Red Flag Escalation
     if red_flags:
         flag_names = ", ".join(f["category"] for f in red_flags)
         text = (
-            f"### 🚨 URGENCY: **NOW** (Immediate Emergency Care)\n\n"
-            f"For **{pet['name']}** ({breed_info.get('name', pet['breed'])} {species_label}), I detected critical warning signs: **{flag_names}**.\n\n"
-            f"**Immediate Actions:**\n"
-            f"- **Go to the nearest 24-hour emergency veterinary hospital right now** (see the Emergency Routing panel above/beside this chat).\n"
-            f"- Call the clinic while on your way so they can prepare triage/oxygen.\n"
-            f"- Keep {pet['name']} calm, warm, and avoid giving food, water, or human medications unless a veterinarian instructs you.\n"
+            f"### 🚨 Urgency Classification: **NOW** (Immediate Emergency Care)\n\n"
+            f"**Personalized Assessment for {pet['name']}** ({breed_name} {species_label}, {pet['weight_kg']} kg):\n"
+            f"- Critical warning signs detected: **{flag_names}**.\n\n"
+            f"**Immediate Emergency Actions:**\n"
+            f"- **Go to the nearest 24-hour emergency veterinary hospital right now** using the Emergency Routing panel above.\n"
+            f"- Call ahead while en route so the triage team can prepare oxygen, IV access, or toxicology decontamination.\n"
+            f"- Keep {pet['name']} calm and warm; do **not** induce vomiting or give human medications unless a vet instructs you.\n"
         )
         if pet.get("medications") and personalize:
-            text += f"- Bring {pet['name']}'s current medication list: **{pet['medications']}**.\n"
+            text += f"- Bring {pet['name']}'s active medication list: **{pet['medications']}**.\n"
         if pet.get("allergies") and personalize:
-            text += f"- Alert the ER team to documented allergies/sensitivities: **{pet['allergies']}**.\n"
-        text += "\n*Medical Disclaimer: Furry Friend provides general triage guidance only and cannot diagnose or prescribe. Use the **Hand Off to Vet** button to send this summary directly.*"
+            text += f"- Inform the ER team of documented allergies/sensitivities: **{pet['allergies']}**.\n"
+        text += "\n*Medical Disclaimer: Furry Friend provides general triage guidance only and cannot diagnose or prescribe. Click **Talk to Human Vet** to send this summary directly.*"
         return text, "Now"
 
-    # 2. Photo-based check guidance
+    # 2. Enhanced Photo-Based Check + Real Image Telemetry
     if has_image or body_area:
         area = (body_area or "skin").lower()
         area_guides = {
-            "skin": "Look for circular hair loss, moist hot spots, hives, crusting, ticks/fleas, or spreading redness. Keep the area dry and prevent licking with an e-collar until evaluated.",
-            "coat": "Check parting the fur for flea dirt (black specks turning red on wet paper), flaky dander, matting, or symmetrical thinning.",
-            "eyes": "Note squinting, pawing, cloudy cornea, green/yellow discharge, or unequal pupils. Eye injuries worsen rapidly—squinting or sudden cloudiness warrants a **Soon/Now** vet visit.",
-            "ears": "Watch for dark coffee-ground debris, yeasty odor, head shaking, or tilted head. Never pour hydrogen peroxide or alcohol into ear canals.",
-            "paws": "Inspect between paw pads for foxtails, thorns, cracked pads, swollen nail beds, or interdigital cysts.",
-            "teeth": "Look for dark brown tartar, red gumlines (gingivitis), broken teeth, facial swelling, or drooling.",
-            "stool": "Note consistency (watery vs soft), bright red blood vs black tarry stool, mucus, or visible worms/foreign material. Bring a fresh sample if visiting the vet.",
+            "skin": "Check for circular hairless patches, moist hot spots, hives/welts, crusting, ticks/fleas, or spreading redness. Keep the area clean and dry; use an e-collar if licking.",
+            "coat": "Part the fur down to the skin to check for flea dirt (black specks turning red on damp paper), flaky dander, matting, or symmetrical thinning.",
+            "eyes": "Assess squinting, pawing, corneal cloudiness, yellow/green discharge, or uneven pupil size. Corneal scratches progress quickly—any squinting warrants a **Soon/Now** vet exam.",
+            "ears": "Look for dark coffee-ground debris, redness in the pinna, yeasty odor, swelling (aural hematoma), or head tilting. Never pour alcohol or hydrogen peroxide into ear canals.",
+            "paws": "Inspect between toes and paw pads for foxtails/splinters, cracked pads, swollen nail beds, or moisture between digits.",
+            "teeth": "Check gumline redness (gingivitis), dark tartar buildup, fractured teeth, facial swelling beneath the eye, or excessive drooling.",
+            "stool": "Evaluate consistency (watery vs. soft), bright red streaks vs. dark tarry appearance, mucus, or visible parasites. Refrigerate a fresh sample for your vet visit.",
         }
         guide = area_guides.get(area, area_guides["skin"])
-        urgency = "Soon" if area in ("eyes", "ears", "teeth") or any(w in q for w in ("blood", "swollen", "pus", "limp", "pain")) else "Monitor"
-        personal_note = ""
-        if personalize and pet.get("allergies"):
-            personal_note = f"\n- **Profile Context for {pet['name']}**: Remember {pet['name']}'s sensitivity to **{pet['allergies']}** and current meds (**{pet['medications'] or 'none'}**), which can relate to flare-ups."
+        urgency = "Soon" if area in ("eyes", "ears", "teeth") or any(w in q for w in ("blood", "swollen", "pus", "limp", "pain", "squint")) else "Monitor"
+
+        telemetry_lines = []
+        if image_analysis:
+            dim = f"{image_analysis['width']}×{image_analysis['height']}px" if image_analysis.get("width") else f"{image_analysis.get('size_kb', 0)} KB"
+            telemetry_lines.append(f"**Image Quality Check:** {dim} • {image_analysis['quality_label']}")
+            for vn in image_analysis.get("visual_notes", []):
+                telemetry_lines.append(f"**Visual ROI Observation:** {vn}")
+            for tip in image_analysis.get("quality_tips", []):
+                telemetry_lines.append(f"**Photo Tip:** {tip}")
+
+        profile_notes = []
+        if personalize:
+            if pet.get("allergies"):
+                profile_notes.append(f"**Allergy Cross-Check:** {pet['name']} has a documented sensitivity to **{pet['allergies']}**, which frequently triggers {area} flare-ups.")
+            if breed_info.get("watchouts"):
+                profile_notes.append(f"**Breed Context ({breed_name}):** Watchouts include *{breed_info['watchouts']}*.")
+            if pet.get("medications"):
+                profile_notes.append(f"**Active Meds:** Currently taking *{pet['medications']}*—avoid applying new OTC ointments without vet clearance.")
+
+        extra_block = "\n".join(f"- {x}" for x in [*telemetry_lines, *profile_notes])
+        if extra_block:
+            extra_block = "\n" + extra_block
+
         text = (
-            f"### 📸 Preliminary Photo Check — **{area.title()}** ({pet['name']})\n"
-            f"**Preliminary Urgency:** **{urgency}**\n\n"
-            f"Thank you for sharing a photo of **{pet['name']}'s {area}**. Because lighting and angle limit what an image reveals, here is your structured visual pre-screen:\n"
-            f"- **What to assess closely:** {guide}"
-            f"{personal_note}\n"
-            f"- **When to escalate to Soon/Now:** Rapid swelling, foul odor, bleeding, squinting, fever/lethargy, or if {pet['name']} stops eating.\n\n"
-            f"*Tip: Connect a multimodal LLM key (Gemini / GPT-4o / Claude) in **LLM Settings** for detailed pixel-level visual commentary, or click **Hand Off to Vet** to forward this photo with {pet['name']}'s chart.*\n\n"
-            f"*Disclaimer: Photo checks offer preliminary educational guidance only and cannot diagnose.*"
+            f"### 📸 Photo Pre-Screen — **{area.title()}** ({pet['name']}) | Urgency: **{urgency}**\n\n"
+            f"**Preliminary Visual & Clinical Guidance:**\n"
+            f"- **What to check closely:** {guide}"
+            f"{extra_block}\n"
+            f"- **When to escalate Now/Soon:** Rapidly spreading redness, bleeding, foul discharge, squinting, fever/lethargy, or appetite loss.\n\n"
+            f"> *Tip: For full AI vision commentary on fine skin/eye textures, add a multimodal API key (**Gemini**, **GPT-4o**, or **Claude**) in **LLM Settings**, or click **Talk to Human Vet** to share this photo.*\n\n"
+            f"*Disclaimer: Photo checks provide preliminary educational guidance only and cannot diagnose.*"
         )
         return text, urgency
 
-    # 3. Topic-based personalized clinical guidance
+    # 3. Rich Multi-Topic Personalized Clinical Guidance
     urgency = "Monitor"
-    soon_triggers = ["vomit", "diarrhea", "limp", "not eating", "won't eat", "letharg", "cough", "sneez", "eye", "ear", "itch", "scratch", "lump", "swelling", "pain", "stasis", "fin rot", "cloudy", "shake"]
+    soon_triggers = [
+        "vomit", "diarrhea", "limp", "not eating", "won't eat", "letharg", "cough",
+        "sneez", "eye", "ear", "itch", "scratch", "lump", "swelling", "pain",
+        "stasis", "fin rot", "cloudy", "shake", "blood", "uti", "pee", "urine",
+    ]
     if any(t in q for t in soon_triggers):
         urgency = "Soon"
 
-    intro_context = ""
-    if personalize:
-        intro_context = (
-            f"Tailored for **{pet['name']}** ({breed_info.get('name', pet['breed'])} {species_label}, "
-            f"{pet['age_years']} yrs, {pet['weight_kg']} kg"
-        )
-        if pet.get("conditions"):
-            intro_context += f", conditions: {pet['conditions']}"
-        if pet.get("allergies"):
-            intro_context += f", allergies: {pet['allergies']}"
-        intro_context += "):"
-    else:
-        intro_context = f"General {species_label} guidance (personal history paused by privacy settings):"
+    intro_context = (
+        f"**Personalized Assessment for {pet['name']}** ({breed_name} {species_label}, "
+        f"{pet['age_years']} yrs / {pet['age_stage']}, {pet['weight_kg']} kg"
+        + (f", conditions: *{pet['conditions']}*" if personalize and pet.get("conditions") else "")
+        + (f", allergies: *{pet['allergies']}*" if personalize and pet.get("allergies") else "")
+        + "):"
+        if personalize
+        else f"**General {species_label} Guidance** *(personal history paused by privacy settings)*:"
+    )
 
-    body_points = []
-    if any(w in q for w in ["food", "eat", "diet", "feed", "portion", "weight", "nutrition", "hungry"]):
+    care_steps = []
+    watch_signs = []
+
+    if any(w in q for w in ["food", "eat", "diet", "feed", "portion", "weight", "nutrition", "hungry", "treat"]):
         nut = compute_nutrition_guidance(
-            species,
-            pet["weight_kg"],
-            pet["age_stage"],
-            pet["activity_level"],
-            pet.get("conditions", ""),
-            pet.get("allergies", ""),
+            species, pet["weight_kg"], pet["age_stage"], pet["activity_level"],
+            pet.get("conditions", ""), pet.get("allergies", ""),
         )
-        body_points.append(f"**Nutrition & Portion Guidance:** {nut['summary']}")
-        body_points.append(f"**Foods/Substances to Avoid:** {nut['avoid_toxins']}")
+        care_steps.append(f"**Daily Portion & Energy Target:** {nut['summary']}")
+        if personalize and pet.get("food"):
+            care_steps.append(f"**Current Diet Review:** {pet['name']} is currently on *{pet['food']}*—measure portions with a standard measuring cup or gram scale to keep body condition score at 4–5/9.")
+        care_steps.append(f"**Strictly Avoid / Toxins:** {nut['avoid_toxins']}")
         if nut["condition_notes"] and personalize:
-            body_points.extend(f"**Profile Note:** {c}" for c in nut["condition_notes"])
-    elif any(w in q for w in ["vaccine", "shot", "booster", "spay", "neuter", "surgery", "stitches", "cone", "recover"]):
-        body_points.append("**Post-Visit & Recovery Guidance:** Mild sleepiness or slight soreness for 24–48 hours after vaccines is normal. Keep surgical cones on 24/7 and inspect incisions twice daily for redness or discharge.")
-        body_points.append("**Escalation Trigger:** Seek immediate vet care for facial swelling, hives, repeated vomiting, or an open incision.")
+            care_steps.extend(f"**Profile Adjustment:** {c}" for c in nut["condition_notes"])
+        watch_signs.append("Sudden food refusal >24 hours (>12 hours for rabbits/small mammals), unexplained weight loss, or repeated post-meal vomiting.")
+
+    elif any(w in q for w in ["vaccine", "shot", "booster", "spay", "neuter", "surgery", "stitches", "cone", "recover", "incision"]):
+        care_steps.append("**First 24–48 Hours Post-Visit:** Mild sleepiness, slightly lower appetite, or localized tenderness at the injection site is common and usually resolves within 48 hours.")
+        care_steps.append("**Incision & Cone Care (if surgical):** Keep the e-collar/recovery suit on continuously for 10–14 days, restrict jumping/running, and inspect the incision twice daily for clean, closed edges.")
+        watch_signs.append("Facial swelling, hives, repeated vomiting, pale gums, incision gaping, pus/foul odor, or refusal to drink.")
+
     elif any(w in q for w in ["bark", "bite", "scratch", "chew", "train", "leash", "litter", "crate", "anxious", "scared", "aggress", "scream", "behavior"]):
-        body_points.append("**Behavior vs. Pain Triage:** Sudden behavior changes (hiding, growling when touched, litter box avoidance, feather plucking) can indicate **pain or medical discomfort**—rule out illness first if the behavior started abruptly.")
-        body_points.append(f"**Breed & Enrichment Fit:** {breed_info.get('name', pet['breed'])} has **{breed_info.get('energy', 'moderate')}** energy. Use short 5-minute positive-reinforcement sessions and mental foraging rather than punishment.")
-    elif any(w in q for w in ["vomit", "diarrhea", "stool", "poop", "appetite", "sick", "cough", "limp", "letharg", "rash", "itch", "ear", "eye"]):
-        body_points.append("**Structured Symptom Check:** To narrow down urgency, check these 6 areas: *(1) Appetite, (2) Water intake, (3) Stool/urine output, (4) Energy level, (5) Any visible swelling/redness, (6) Recent meds or new foods.* (You can also click **Start Structured Triage** for a guided checklist!)")
-        if species == "rabbit":
-            body_points.append("**Rabbit Critical Rule:** If a rabbit stops eating or passing fecal pellets for 8–12 hours, seek an exotic vet **Soon/Now** for possible GI stasis.")
-        elif species == "fish":
-            body_points.append("**Aquarium First Step:** Test Ammonia (0 ppm), Nitrite (0 ppm), Nitrate (<20 ppm), and water temperature right away—most fish symptoms start with water chemistry.")
-        elif species == "bird":
-            body_points.append("**Avian Caution:** Birds mask illness until serious. Fluffed feathers at the cage bottom or tail-bobbing means **Now** emergency care.")
-        elif personalize and ctx["habits"]:
+        care_steps.append("**Pain vs. Behavior Screen:** Always rule out pain or medical illness first if the behavior started abruptly (e.g., sudden growling when touched, cat litter avoidance, or avian feather plucking).")
+        care_steps.append(f"**Breed-Tailored Enrichment ({breed_name}):** Energy level is **{breed_info.get('energy', 'Moderate')}**. Meet natural drives with sniff walks, puzzle feeders, or 5-minute force-free reward sessions.")
+        watch_signs.append("Sudden aggression when handled, hiding, vocalizing in pain, or concurrent appetite/bathroom changes.")
+
+    elif any(w in q for w in ["ear", "itch", "scratch", "skin", "rash", "allerg", "paw", "lick"]):
+        care_steps.append(f"**Targeted Skin/Ear Care:** Keep skin folds and ears dry after swimming or baths. Wipe paws with a plain damp cloth after grass walks to remove pollen.")
+        if personalize and pet.get("allergies"):
+            care_steps.append(f"**Allergy Trigger Check:** Verify all treats, chews, and toppers are 100% free of **{pet['allergies']}**.")
+        if personalize and ctx["habits"]:
             last_h = ctx["habits"][0]
-            body_points.append(f"**Recent Habit Context:** Yesterday's log noted *{last_h['summary']}* (Reaction: *{last_h['reaction_notes'] or 'None'}*).")
+            care_steps.append(f"**Habit Timeline Link:** Recent log (*{last_h['logged_at']}*) noted: *{last_h['summary']}* (Reaction: *{last_h['reaction_notes'] or 'None'}*).")
+        watch_signs.append("Head tilt, foul ear odor, open bleeding hot spots, facial swelling, or intense non-stop scratching.")
+
+    elif any(w in q for w in ["vomit", "diarrhea", "stool", "poop", "appetite", "sick", "cough", "limp", "letharg", "eye", "urine", "pee", "tank", "water", "uvb"]):
+        care_steps.append("**6-Point Home Assessment:** Check *(1) Appetite, (2) Water intake, (3) Stool/urine output, (4) Energy, (5) Visible redness/swelling, (6) Recent foods or medications*. You can also click **🩺 Triage** for an instant urgency score.")
+        if species == "rabbit":
+            care_steps.append("**Rabbit GI Stasis Rule:** Offer fresh grass hay immediately and confirm fecal pellets are normal size/frequency; >8–12 hours without eating or pooping requires **Soon/Now** exotic vet care.")
+        elif species == "fish":
+            care_steps.append("**Aquarium Water Check First:** Test Ammonia (target 0 ppm), Nitrite (0 ppm), Nitrate (<20 ppm), pH, and temperature before adding any tank medications.")
+        elif species == "bird":
+            care_steps.append("**Avian Airway & Warmth:** Keep away from drafts, Teflon/non-stick cookware fumes, and scented candles; monitor closely for tail-bobbing or sitting fluffed on the cage floor.")
+        elif species == "reptile":
+            care_steps.append("**Reptile Husbandry Audit:** Verify warm/cool thermal gradient with a digital thermometer, confirm linear UVB bulb age (<6–12 months), and check hydration.")
+        if personalize and ctx["habits"]:
+            last_h = ctx["habits"][0]
+            care_steps.append(f"**Recent Habit Context:** Last logged (*{last_h['logged_at']}*): *{last_h['summary']}* (Stool: {last_h['stool_quality']}, Appetite: {last_h['appetite_score']}).")
+        watch_signs.append("Blood in vomit/stool, straining without producing urine, repeated retching, pale gums, or worsening lethargy.")
+
     else:
-        # General species/breed care summary using matched KB articles
-        body_points.append(f"**Key Species & Breed Care:** For a {breed_info.get('name', pet['breed'])}, watch for: *{breed_info.get('watchouts') or 'routine dental, weight, and preventive checks'}*.")
+        stage_tip = species_info.get("life_stages", {}).get(pet.get("age_stage", "adult"), "")
+        care_steps.append(f"**Breed & Preventive Focus ({breed_name}):** Watch for *{breed_info.get('watchouts') or 'routine dental, weight, and wellness checks'}*; grooming cadence: *{breed_info.get('grooming', 'standard')}*.")
+        if stage_tip:
+            care_steps.append(f"**Life-Stage Guidance ({pet['age_stage'].title()}):** {stage_tip}")
         if articles:
-            body_points.append(f"**Veterinary Consensus Summary:** {articles[0]['summary']}")
+            care_steps.append(f"**Veterinary Consensus ({articles[0]['source_title']}):** {articles[0]['summary']}")
+        watch_signs.append("Any sudden change in appetite, thirst, bathroom habits, breathing effort, or energy lasting >24 hours.")
 
     if personalize and pet.get("medications"):
-        body_points.append(f"**Medication Safety Check:** Always verify new supplements or OTC items against **{pet['name']}'s** active meds (*{pet['medications']}*). Never give human pain relievers (ibuprofen, naproxen, acetaminophen).")
+        care_steps.append(f"**Medication Safety Check:** Always verify new supplements or OTC products against **{pet['name']}'s** current medications (*{pet['medications']}*). Never administer human painkillers.")
 
-    formatted_points = "\n".join(f"- {p}" for p in body_points)
+    steps_md = "\n".join(f"- {p}" for p in care_steps)
+    watch_md = "\n".join(f"- {w}" for w in watch_signs)
     text = (
         f"### Urgency Classification: **{urgency}**\n"
         f"{intro_context}\n\n"
-        f"{formatted_points}\n\n"
-        f"*Disclaimer: Furry Friend provides general educational guidance and cannot diagnose or prescribe. Need a human professional? Click **Hand Off to Vet** anytime.*"
+        f"**Actionable Care Plan:**\n{steps_md}\n\n"
+        f"**When to Escalate to a Vet:**\n{watch_md}\n\n"
+        f"*Disclaimer: Furry Friend provides general educational guidance and cannot diagnose or prescribe. Click **Talk to Human Vet** anytime for a clinician summary.*"
     )
     return text, urgency
 
@@ -932,6 +1126,7 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                     }
                 conn.close()
 
+            port_num = self.server.server_port if hasattr(self.server, "server_port") else 8080
             self._send_json({
                 "species_catalog": SPECIES_CATALOG,
                 "vaccine_templates": VACCINE_PARASITE_TEMPLATES,
@@ -942,6 +1137,8 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 "pets": pets,
                 "pet_data": pet_data,
                 "settings": safe_settings,
+                "network_urls": get_lan_urls(port_num),
+                "image_engine": "Pillow ROI + Exposure/Sharpness" if HAS_PIL else "Standard Metadata",
             })
             return
 
@@ -1064,8 +1261,9 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             red_flags = detect_red_flags(message)
             articles = retrieve_relevant_articles(ctx["pet"]["species"], f"{message} {body_area}", limit=3)
             sources = [{"source_type": a["source_type"], "source_title": a["source_title"]} for a in articles]
+            image_analysis = analyze_uploaded_image(image_data_url, body_area) if image_data_url else None
 
-            system_prompt = build_system_prompt(ctx, articles, red_flags, personalize, body_area)
+            system_prompt = build_system_prompt(ctx, articles, red_flags, personalize, body_area, image_analysis=image_analysis)
             llm_reply, llm_err = call_external_llm(
                 settings,
                 system_prompt,
@@ -1090,11 +1288,12 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                     personalize,
                     body_area=body_area,
                     has_image=bool(image_data_url),
+                    image_analysis=image_analysis,
                 )
                 if llm_err:
                     reply_text += f"\n\n> *Note: {llm_err}*"
 
-            stored_img = image_data_url if (image_data_url and retain_photo and len(image_data_url) < 450000) else ""
+            stored_img = image_data_url if (image_data_url and retain_photo and len(image_data_url) < 950000) else ""
 
             with DB_LOCK:
                 conn = get_conn()
@@ -1121,6 +1320,7 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 "urgency": urgency,
                 "sources": sources,
                 "red_flags": red_flags,
+                "image_analysis": image_analysis,
                 "emergency": bool(red_flags) or urgency == "Now",
                 "emergency_directory": EMERGENCY_DIRECTORY if (red_flags or urgency == "Now") else None,
             })
@@ -1520,10 +1720,18 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             conn.close()
 
 
-def run_server(host: str = "127.0.0.1", port: int = 8080) -> None:
+def run_server(host: str = "0.0.0.0", port: int = 8080) -> None:
     init_db()
-    server = ThreadingHTTPServer((host, port), FurryFriendHandler)
-    print(f"Furry Friend running at http://{host}:{port}")
+    try:
+        server = ThreadingHTTPServer((host, port), FurryFriendHandler)
+    except OSError:
+        # Fallback cleanly to localhost if 0.0.0.0 binding is restricted
+        host = "127.0.0.1"
+        server = ThreadingHTTPServer((host, port), FurryFriendHandler)
+    urls = get_lan_urls(port) if host == "0.0.0.0" else [f"http://{host}:{port}"]
+    print("Furry Friend running at:")
+    for u in urls:
+        print(f"  -> {u}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -1532,5 +1740,6 @@ def run_server(host: str = "127.0.0.1", port: int = 8080) -> None:
 
 
 if __name__ == "__main__":
+    host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "8080"))
-    run_server(port=port)
+    run_server(host=host, port=port)

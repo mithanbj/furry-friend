@@ -96,7 +96,7 @@
         </span>
         <span style="display:flex; gap:8px; align-items:center;">
           <span class="tag tag-mint">Vet-Reviewed Knowledge Base</span>
-          <button class="btn-soft btn-sm" id="btnSwitchPetMobile" style="display:none;">Switch Pet</button>
+          <select class="glass-select mobile-pet-select" id="mobilePetSelect" aria-label="Switch active pet"></select>
         </span>
       </div>
 
@@ -124,7 +124,7 @@
                 <strong style="font-size:0.94rem;">💬 Personalized Care Consultation</strong>
                 <span class="tag">Source-Cited</span>
               </div>
-              <span style="font-size:0.75rem; color:var(--ink-muted);">Supports text, photo checks &amp; symptom triage</span>
+              <span style="font-size:0.75rem; color:var(--ink-muted);">Supports text, drag/drop/paste photos &amp; symptom triage</span>
             </div>
 
             <div class="chat-messages" id="chatMessages"></div>
@@ -141,7 +141,10 @@
               <div class="photo-preview-bar" id="photoPreviewBar">
                 <img id="photoPreviewImg" class="photo-preview-thumb" alt="Selected pet photo" />
                 <div style="flex:1;">
-                  <div style="font-size:0.78rem; font-weight:700;">Photo Check Attached</div>
+                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span style="font-size:0.78rem; font-weight:700;">Photo Check Attached</span>
+                    <span id="photoPreviewMeta" class="tag tag-mint">Ready</span>
+                  </div>
                   <select class="glass-select" id="photoBodyArea" style="padding:5px 8px; font-size:0.78rem; margin-top:3px;">
                     <option value="skin">Area: Skin / Rash / Hot Spot</option>
                     <option value="coat">Area: Coat / Fur / Dandruff</option>
@@ -161,7 +164,7 @@
                   <input type="file" id="chatPhotoInput" accept="image/*" capture="environment" hidden />
                 </label>
                 <button class="btn-soft btn-sm" id="btnOpenTriage" type="button" title="Run 6-question structured symptom triage">🩺 Triage</button>
-                <textarea class="composer-input" id="chatInput" rows="1" placeholder="Ask anything about your pet's health, symptoms, diet, or behavior..."></textarea>
+                <textarea class="composer-input" id="chatInput" rows="1" placeholder="Ask about symptoms, diet, meds, or upload a photo..."></textarea>
                 <button class="btn-primary" id="btnSendChat" type="button">Send</button>
               </div>
             </div>
@@ -256,7 +259,7 @@
                     </div>
                     <div class="field-group">
                       <label class="field-label" for="petWeight">Weight (kg)</label>
-                      <input class="glass-input" id="petWeight" type="number" step="0.05" min="0.01" value="10" />
+                      <input class="glass-input" id="petWeight" type="number" step="0.001" min="0.001" value="10" />
                     </div>
                     <div class="field-group">
                       <label class="field-label" for="petActivity">Activity Level</label>
@@ -430,7 +433,7 @@
                   </div>
                   <div class="field-group">
                     <label class="field-label">Weight (kg, optional)</label>
-                    <input class="glass-input" id="recWeight" type="number" step="0.05" placeholder="e.g. 29.5" />
+                    <input class="glass-input" id="recWeight" type="number" step="0.001" min="0.001" placeholder="e.g. 29.5" />
                   </div>
                 </div>
                 <div class="field-group">
@@ -797,6 +800,7 @@
               <option value="openai">OpenAI GPT (Multimodal Vision + Text)</option>
               <option value="anthropic">Anthropic Claude (Multimodal Vision + Text)</option>
               <option value="ollama">Local Ollama LLM (Private Localhost)</option>
+              <option value="openai_compatible">OpenAI-Compatible API (Groq / OpenRouter / LM Studio)</option>
             </select>
           </div>
           <div class="field-group">
@@ -810,8 +814,12 @@
           <small id="llmKeyHint" style="color:var(--ink-muted); font-size:0.75rem;"></small>
         </div>
         <div class="field-group">
-          <label class="field-label">Ollama Endpoint URL (only for Ollama)</label>
+          <label class="field-label">Custom / Ollama Endpoint URL (for Ollama or OpenAI-Compatible)</label>
           <input class="glass-input" id="llmOllamaUrl" value="http://localhost:11434/api/chat" />
+        </div>
+        <div class="form-section-box" style="margin-bottom:14px;">
+          <div class="form-section-title">🌐 Open on Other Devices (Same Wi-Fi / LAN)</div>
+          <div id="lanUrlsBox" style="font-size:0.8rem; color:var(--ink-secondary); line-height:1.5;"></div>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px;">
           <button type="button" class="btn-glass" data-close="llmModal">Close</button>

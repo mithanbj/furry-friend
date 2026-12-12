@@ -1,0 +1,3 @@
+# Optional: enhances photo brightness, sharpness, and color-ROI diagnostics.
+# Furry Friend core server runs with Python 3.9+ standard library even without pip packages.
+pillow>=10.0.0
