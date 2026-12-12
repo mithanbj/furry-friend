@@ -289,22 +289,22 @@ html, body {
 /* ---------- App Layout Shell ---------- */
 .app-shell {
   display: grid;
-  grid-template-columns: 268px minmax(0, 1fr);
-  gap: 18px;
-  max-width: 1460px;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: 12px;
+  max-width: 1720px;
   margin: 0 auto;
-  padding: 18px;
+  padding: 12px;
   min-height: 100vh;
 }
 
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 14px;
-  height: calc(100vh - 36px);
+  gap: 10px;
+  padding: 14px 12px;
+  height: calc(100vh - 24px);
   position: sticky;
-  top: 18px;
+  top: 12px;
 }
 
 .brand-header {
@@ -466,7 +466,7 @@ html, body {
 .main-content {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -475,8 +475,8 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 12px 18px;
+  gap: 10px;
+  padding: 10px 16px;
   flex-wrap: wrap;
 }
 
@@ -558,12 +558,12 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 16px;
-  border-radius: 16px;
+  gap: 10px;
+  padding: 6px 14px;
+  border-radius: 14px;
   background: rgba(255, 255, 255, 0.52);
   border: 1px solid rgba(255, 255, 255, 0.88);
-  font-size: 0.79rem;
+  font-size: 0.76rem;
   color: var(--ink-secondary);
   flex-wrap: wrap;
 }
@@ -605,17 +605,17 @@ html, body {
 /* ---------- Chat & Triage View ---------- */
 .chat-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 336px;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) 294px;
+  gap: 12px;
   align-items: start;
 }
 
 .chat-box {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 186px);
-  min-height: 540px;
-  padding: 14px 16px 16px;
+  height: calc(100vh - 150px);
+  min-height: 520px;
+  padding: 12px 14px;
 }
 
 .chat-box.drag-over {
@@ -872,27 +872,27 @@ html, body {
 .grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 12px;
   align-items: start;
 }
 
 .grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .section-card {
-  padding: 20px;
+  padding: 16px;
 }
 
 .section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-  padding-bottom: 10px;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.16);
   flex-wrap: wrap;
 }
