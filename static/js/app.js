@@ -210,6 +210,14 @@
     $('#llmProvider').value = prov;
     $('#llmModel').value = state.settings.llm_model || '';
     $('#llmOllamaUrl').value = state.settings.ollama_url || 'http://localhost:11434/api/chat';
+    const webOn = state.settings.internet_search_enabled !== 'false';
+    const webChk = $('#llmInternetSearch');
+    if (webChk) webChk.checked = webOn;
+    const webBadge = $('#webGroundedBadge');
+    if (webBadge) {
+      webBadge.textContent = webOn ? '🌐 Web Grounded' : 'Offline KB Only';
+      webBadge.className = `tag ${webOn ? 'tag-mint' : 'tag-amber'}`;
+    }
     $('#llmKeyHint').textContent = state.settings.llm_api_key_masked
       ? `Saved key: ${state.settings.llm_api_key_masked} (leave blank to keep)`
       : 'No key saved yet (environment variables GEMINI_API_KEY / OPENAI_API_KEY also supported).';
@@ -264,7 +272,14 @@
         ? `<span class="urgency-pill urgency-${escapeHtml(m.urgency)}">${m.urgency === 'Now' ? '🚨' : m.urgency === 'Soon' ? '⏱️' : '👁️'} ${escapeHtml(m.urgency)}</span>`
         : '';
       const sourcesHtml = !isUser && Array.isArray(m.sources)
-        ? m.sources.map((s) => `<span class="source-badge" title="${escapeHtml(s.source_title)}">📚 ${escapeHtml(s.source_type)}: ${escapeHtml(s.source_title)}</span>`).join('')
+        ? m.sources.map((s) => {
+            const isWeb = s.source_type === 'Live Web Source' || s.source_type === 'Peer-Reviewed Literature';
+            const icon = isWeb ? '🌐' : '📚';
+            const label = `${icon} ${escapeHtml(s.source_type)}: ${escapeHtml(s.source_title)}`;
+            return s.url
+              ? `<a class="source-badge" href="${escapeHtml(s.url)}" target="_blank" rel="noopener" style="text-decoration:none;" title="Open ${escapeHtml(s.source_title)}">${label} ↗</a>`
+              : `<span class="source-badge" title="${escapeHtml(s.source_title)}">${label}</span>`;
+          }).join('')
         : '';
       const imgHtml = m.image_preview
         ? `<div style="margin-bottom:8px;"><img src="${m.image_preview}" alt="Uploaded check" style="max-width:210px; border-radius:12px; border:1px solid rgba(255,255,255,0.8);" /><div style="font-size:0.72rem; opacity:0.85;">Area: ${escapeHtml(m.body_area || 'general')}</div></div>`
@@ -1177,6 +1192,7 @@
           llm_model: $('#llmModel').value.trim(),
           llm_api_key: apiKeyVal || '__KEEP__',
           ollama_url: $('#llmOllamaUrl').value.trim(),
+          internet_search_enabled: $('#llmInternetSearch')?.checked ?? true,
         }),
       });
       $('#llmApiKey').value = '';

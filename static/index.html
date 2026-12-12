@@ -123,6 +123,7 @@
               <div style="display:flex; align-items:center; gap:8px;">
                 <strong style="font-size:0.94rem;">💬 Personalized Care Consultation</strong>
                 <span class="tag">Source-Cited</span>
+                <span class="tag tag-mint" id="webGroundedBadge">🌐 Web Grounded</span>
               </div>
               <span style="font-size:0.75rem; color:var(--ink-muted);">Supports text, drag/drop/paste photos &amp; symptom triage</span>
             </div>
@@ -817,6 +818,13 @@
           <label class="field-label">Custom / Ollama Endpoint URL (for Ollama or OpenAI-Compatible)</label>
           <input class="glass-input" id="llmOllamaUrl" value="http://localhost:11434/api/chat" />
         </div>
+        <label class="timeline-item" style="cursor:pointer; align-items:center; margin-bottom:12px;">
+          <div>
+            <strong>🌐 Live Internet Search Grounding</strong>
+            <div style="font-size:0.75rem; color:var(--ink-muted);">Fetch live Wikipedia, PubMed veterinary literature &amp; Gemini Search context</div>
+          </div>
+          <input type="checkbox" class="glass-switch" id="llmInternetSearch" checked />
+        </label>
         <div class="form-section-box" style="margin-bottom:14px;">
           <div class="form-section-title">🌐 Open on Other Devices (Same Wi-Fi / LAN)</div>
           <div id="lanUrlsBox" style="font-size:0.8rem; color:var(--ink-secondary); line-height:1.5;"></div>

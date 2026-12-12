@@ -21,6 +21,7 @@ import sqlite3
 import struct
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from urllib.parse import urlparse
 
@@ -270,6 +271,7 @@ def init_db() -> None:
             "llm_model": "gemini-2.5-flash",
             "llm_api_key": "",
             "ollama_url": "http://localhost:11434/api/chat",
+            "internet_search_enabled": "true",
             "privacy_personalization": "true",
             "privacy_photo_retention": "true",
             "privacy_vet_sharing": "true",
@@ -532,6 +534,73 @@ def get_pet_context(conn: sqlite3.Connection, pet_id: int) -> dict | None:
     }
 
 
+def search_web_context(query: str, species_label: str, breed_name: str = "") -> list[dict]:
+    """
+    Fetch live internet context from Wikipedia API and NCBI PubMed Veterinary Literature.
+    Timeout-guarded and resilient so offline/sandboxed environments degrade gracefully.
+    """
+    q_clean = re.sub(r"[^a-zA-Z0-9\s\-]", " ", (query or "")).strip()
+    if not q_clean:
+        return []
+
+    results = []
+    headers = {"User-Agent": "FurryFriendPetCare/1.0 (https://github.com/mithanbj/furry-friend)"}
+
+    # 1. Wikipedia Live Extract API (encyclopedic species, breed, disease & food safety facts)
+    search_terms = f"{q_clean} {species_label}" if species_label.lower() not in q_clean.lower() else q_clean
+    try:
+        enc_q = urllib.parse.quote(search_terms[:140])
+        wiki_url = (
+            f"https://en.wikipedia.org/w/api.php?action=query&generator=search"
+            f"&gsrsearch={enc_q}&gsrlimit=2&prop=extracts|info&exintro=1&explaintext=1"
+            f"&exchars=480&inprop=url&format=json"
+        )
+        req = urllib.request.Request(wiki_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=4.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        pages = list((data.get("query") or {}).get("pages", {}).values())
+        pages.sort(key=lambda p: p.get("index", 99))
+        for p in pages[:2]:
+            extract = (p.get("extract") or "").strip()
+            if extract and len(extract) > 40:
+                results.append({
+                    "source_type": "Live Web Source",
+                    "source_title": p.get("title", "Wikipedia Reference"),
+                    "url": p.get("fullurl", ""),
+                    "summary": extract.replace("\n", " "),
+                })
+    except Exception:
+        pass
+
+    # 2. NCBI PubMed Veterinary Literature (for clinical/disease queries)
+    clinical_kws = ("parvo", "virus", "disease", "infection", "cancer", "diabet", "kidney", "renal", "arthritis", "seizure", "stasis", "vaccine", "symptom", "treatment", "tumor")
+    if any(k in q_clean.lower() for k in clinical_kws):
+        try:
+            pm_q = urllib.parse.quote(f"{q_clean[:100]} {species_label} veterinary")
+            esearch = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=1&term={pm_q}"
+            with urllib.request.urlopen(urllib.request.Request(esearch, headers=headers), timeout=3.5) as r1:
+                id_list = json.loads(r1.read().decode("utf-8")).get("esearchresult", {}).get("idlist", [])
+            if id_list:
+                pmid = id_list[0]
+                esum = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id={pmid}"
+                with urllib.request.urlopen(urllib.request.Request(esum, headers=headers), timeout=3.5) as r2:
+                    doc = json.loads(r2.read().decode("utf-8")).get("result", {}).get(pmid, {})
+                title = (doc.get("title") or "").strip().rstrip(".")
+                journal = doc.get("fulljournalname") or doc.get("source") or "PubMed"
+                pubdate = doc.get("pubdate") or ""
+                if title:
+                    results.append({
+                        "source_type": "Peer-Reviewed Literature",
+                        "source_title": f"{title[:90]} ({journal} {pubdate})".strip(),
+                        "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+                        "summary": f"Published in {journal} ({pubdate}): {title}.",
+                    })
+        except Exception:
+            pass
+
+    return results[:3]
+
+
 def build_system_prompt(
     ctx: dict,
     articles: list[dict],
@@ -539,6 +608,7 @@ def build_system_prompt(
     personalize: bool,
     body_area: str = "",
     image_analysis: dict | None = None,
+    web_results: list[dict] | None = None,
 ) -> str:
     pet = ctx["pet"]
     breed_info = ctx["breed_info"]
@@ -598,6 +668,11 @@ def build_system_prompt(
     if red_flags:
         lines.append("\nDETECTED RED FLAGS (CRITICAL): " + ", ".join(rf["category"] for rf in red_flags))
 
+    if web_results:
+        lines.append("\nLIVE INTERNET SEARCH RESULTS (Synthesize accurately and cite when helpful):")
+        for wr in web_results:
+            lines.append(f"- [{wr['source_type']}] {wr['source_title']} ({wr.get('url', '')}): {wr['summary']}")
+
     lines.append("\nVET-REVIEWED KNOWLEDGE BASE REFERENCES:")
     for art in articles:
         lines.append(f"- [{art['source_type']}] {art['source_title']}: {art['summary']}")
@@ -650,14 +725,30 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
                 "contents": contents,
                 "generationConfig": {"temperature": 0.3, "maxOutputTokens": 1400},
             }
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=35) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            if settings.get("internet_search_enabled", "true") == "true" and not img_b64:
+                payload["tools"] = [{"google_search": {}}]
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=35) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError:
+                if "tools" in payload:
+                    payload.pop("tools", None)
+                    req = urllib.request.Request(
+                        url,
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=35) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                else:
+                    raise
             candidates = data.get("candidates") or []
             if not candidates or not candidates[0].get("content", {}).get("parts"):
                 return None, "Gemini returned an empty/filtered response; using built-in vet-reviewed clinical engine."
@@ -766,6 +857,7 @@ def generate_builtin_clinical_response(
     body_area: str = "",
     has_image: bool = False,
     image_analysis: dict | None = None,
+    web_results: list[dict] | None = None,
 ) -> tuple[str, str]:
     """
     Built-in Vet-Reviewed Clinical Response Engine (zero external key required).
@@ -1013,7 +1105,10 @@ def generate_builtin_clinical_response(
 
     else:
         if not direct_answer:
-            if articles:
+            if web_results:
+                w0 = web_results[0]
+                direct_answer = f"**{w0['summary']}**"
+            elif articles:
                 direct_answer = f"**{articles[0]['summary']}**"
             else:
                 direct_answer = f"**For {pet['name']} ({breed_name} {species_label}), focus on breed-specific preventive care, balanced nutrition, and early symptom monitoring.**"
@@ -1022,6 +1117,10 @@ def generate_builtin_clinical_response(
         if stage_tip:
             care_steps.append(f"**Life-Stage Guidance ({pet['age_stage'].title()}):** {stage_tip}")
         watch_signs.append("Any sudden change in appetite, thirst, bathroom habits, breathing effort, or energy lasting >24 hours.")
+
+    if web_results and direct_answer and web_results[0]["summary"] not in direct_answer:
+        w0 = web_results[0]
+        care_steps.append(f"**Live Internet Reference ({w0['source_title']}):** {w0['summary'][:260]}{'...' if len(w0['summary']) > 260 else ''}")
 
     if not watch_signs:
         watch_signs.append("Vomiting/diarrhea >24h, refusal of food/water, breathing difficulty, or sudden lethargy.")
@@ -1357,7 +1456,23 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             sources = [{"source_type": a["source_type"], "source_title": a["source_title"]} for a in articles]
             image_analysis = analyze_uploaded_image(image_data_url, body_area) if image_data_url else None
 
-            system_prompt = build_system_prompt(ctx, articles, red_flags, personalize, body_area, image_analysis=image_analysis)
+            web_enabled = settings.get("internet_search_enabled", "true") == "true"
+            web_results = []
+            if web_enabled and message and not image_data_url:
+                sp_lbl = ctx["species_info"].get("label", ctx["pet"]["species"])
+                br_nm = ctx["breed_info"].get("name", ctx["pet"]["breed"])
+                web_results = search_web_context(message, sp_lbl, br_nm)
+                for wr in web_results[:2]:
+                    sources.append({
+                        "source_type": wr["source_type"],
+                        "source_title": wr["source_title"],
+                        "url": wr.get("url", ""),
+                    })
+
+            system_prompt = build_system_prompt(
+                ctx, articles, red_flags, personalize, body_area,
+                image_analysis=image_analysis, web_results=web_results,
+            )
             llm_reply, llm_err = call_external_llm(
                 settings,
                 system_prompt,
@@ -1383,6 +1498,7 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                     body_area=body_area,
                     has_image=bool(image_data_url),
                     image_analysis=image_analysis,
+                    web_results=web_results,
                 )
                 if llm_err:
                     reply_text += f"\n\n> *Note: {llm_err}*"
@@ -1746,6 +1862,9 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 for key in ("llm_provider", "llm_model", "ollama_url"):
                     if key in data and data[key] is not None:
                         conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", (key, str(data[key])))
+                if "internet_search_enabled" in data:
+                    val = "true" if data["internet_search_enabled"] in (True, "true", "1") else "false"
+                    conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('internet_search_enabled', ?)", (val,))
                 if "llm_api_key" in data and data["llm_api_key"] != "__KEEP__":
                     conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('llm_api_key', ?)", (str(data["llm_api_key"]),))
                 conn.commit()
