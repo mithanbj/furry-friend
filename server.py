@@ -894,14 +894,17 @@ def build_system_prompt(
     stage_note = species_info.get("life_stages", {}).get(pet.get("age_stage", "adult"), "")
 
     lines = [
-        "You are Furry Friend, a warm, clinically accurate veterinary triage & pet care AI assistant.",
-        "RESPONSE FORMAT & CLINICAL ACCURACY RULES:",
-        "1. READ THE USER'S EXACT QUESTION FIRST: Answer the user's specific question directly, accurately, and in plain everyday English (easy to understand; briefly explain medical terms) in the very first 1–2 sentences (**Direct Answer:**) before supporting details.",
-        "2. Include a crisp urgency badge (`### Urgency Classification: **Now**` / `**Soon**` / `**Monitor**`).",
-        "3. Explicitly cross-check your answer against the active pet's species, breed watchouts, weight, documented allergies, and current medications. Never suggest foods/treats containing a documented allergen, and NEVER recommend human NSAIDs/acetaminophen.",
-        "4. If urgent red flags are present, put immediate 24-hour emergency action FIRST.",
-        "5. Ground answers actively in the Live Internet Research Findings and Vet-Reviewed Knowledge Base below; never guess prescription dosages or invent canned filler.",
-        "6. End with a one-line medical disclaimer noting this is educational guidance and cannot diagnose or prescribe.",
+        "You are Furry Friend, a warm, caring, veterinary-informed AI pet care chatbot.",
+        "OPTIMIZED CHATBOT ANSWER STYLE (Follow strictly):",
+        "1. DIRECT ANSWER FIRST: Open with 1–2 warm, clear sentences directly answering the owner's exact question for their pet by name in simple everyday English. Do NOT talk like an encyclopedia or list academic citations.",
+        "2. SCANNABLE LAYOUT: Keep paragraphs short (1–2 lines) and structure practical guidance under clean headers:",
+        "   ### 💡 Quick Care Guide",
+        "   - **Action / Tip:** Short, specific, easy-to-follow bullet points (3–4 max).",
+        "   ### 👀 When to Call the Vet",
+        "   - 1–2 clear warning signs in plain words.",
+        "3. PERSONALIZE SAFELY: Cross-check the pet's species, breed watchouts, weight, documented allergies, and medications below. Never recommend a documented allergen or human painkillers (ibuprofen, acetaminophen/Tylenol, naproxen).",
+        "4. URGENCY FOOTER: End with a single crisp blockquote:",
+        "   > **Urgency: Monitor** (or **Soon** / **Now**) — *General educational guidance only; consult a veterinarian for diagnosis or dosing.*",
     ]
 
     if personalize:
@@ -945,32 +948,25 @@ def build_system_prompt(
     if red_flags:
         lines.append("\nDETECTED RED FLAGS (CRITICAL): " + ", ".join(rf["category"] for rf in red_flags))
 
-    if web_findings:
-        lines.append("\nKEY EXTRACTED RESEARCH FACTS (Directly relevant to this question):")
-        for wf in web_findings:
-            lines.append(f"- [{wf['source_title']}] {wf['sentence']}")
-
-    if web_results:
-        lines.append("\nLIVE INTERNET SEARCH SOURCES:")
-        for wr in web_results:
-            lines.append(f"- [{wr['source_type']}] {wr['source_title']} ({wr.get('url', '')}): {wr['summary']}")
-
-    lines.append("\nVET-REVIEWED KNOWLEDGE BASE REFERENCES:")
+    lines.append("\nVET-REVIEWED KNOWLEDGE BASE CONTEXT (Use naturally in your advice):")
     for art in articles:
-        lines.append(f"- [{art['source_type']}] {art['source_title']}: {art['summary']}")
+        lines.append(f"- {art['source_title']}: {art['summary']}")
 
     return "\n".join(lines)
 
 
 def _call_pollinations_ai(system_prompt: str, history: list[dict], user_message: str) -> str | None:
     """
-    Call Pollinations public generative AI endpoint with cooldown protection (1 req / 45s per network).
-    Returns clean answer text or None so live research synthesis responds cleanly without errors.
+    Call Pollinations public LLM endpoint cleanly. Waits briefly if a very short cooldown (<10s)
+    remains, otherwise respects the exact cooldown header/message without blocking the UI.
     """
     global _POLLINATIONS_NEXT_OK
     with _POLLINATIONS_LOCK:
-        if time.time() < _POLLINATIONS_NEXT_OK:
-            return None
+        rem = _POLLINATIONS_NEXT_OK - time.time()
+    if rem > 10.0:
+        return None
+    if rem > 0:
+        time.sleep(rem + 0.4)
 
     messages = [{"role": "system", "content": system_prompt[:2800]}]
     for h in history[-4:]:
@@ -988,25 +984,34 @@ def _call_pollinations_ai(system_prompt: str, history: list[dict], user_message:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=16.0) as resp:
+        with urllib.request.urlopen(req, timeout=20.0) as resp:
             txt = resp.read().decode("utf-8", errors="replace").strip()
     except urllib.error.HTTPError as he:
+        err_body = ""
+        try:
+            err_body = he.read().decode("utf-8", errors="replace").lower()
+        except Exception:
+            pass
         if he.code in (402, 429, 503):
+            m = re.search(r"wait\s+(\d+)\s+second", err_body)
+            wait_sec = float(m.group(1)) + 1.0 if m else 46.0
             with _POLLINATIONS_LOCK:
-                _POLLINATIONS_NEXT_OK = time.time() + 46.0
+                _POLLINATIONS_NEXT_OK = time.time() + wait_sec
         return None
     except Exception:
         return None
 
     if not txt or "free limit reached" in txt.lower():
+        m = re.search(r"wait\s+(\d+)\s+second", txt.lower())
+        wait_sec = float(m.group(1)) + 1.0 if m else 46.0
         with _POLLINATIONS_LOCK:
-            _POLLINATIONS_NEXT_OK = time.time() + 46.0
+            _POLLINATIONS_NEXT_OK = time.time() + wait_sec
         return None
 
     # Strip promotional Pollinations footer if appended
     txt = re.split(r"\n+---\s*\n+\*\*Support Pollinations", txt, maxsplit=1)[0].strip()
     txt = re.split(r"\n+Powered by Pollinations", txt, maxsplit=1)[0].strip()
-    return txt if len(txt) >= 60 else None
+    return txt if len(txt) >= 50 else None
 
 
 def call_external_llm(settings: dict, system_prompt: str, history: list[dict], user_message: str, image_data_url: str = "") -> tuple[str | None, str | None]:
@@ -1029,23 +1034,36 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
         return None, None
 
     if provider == "internet_ai":
+        env_gem = os.environ.get("GEMINI_API_KEY", "")
+        env_oai = os.environ.get("OPENAI_API_KEY", "")
+        env_ant = os.environ.get("ANTHROPIC_API_KEY", "")
+        env_groq = os.environ.get("GROQ_API_KEY", "")
         if image_data_url:
-            # Prefer configured env multimodal key if available; otherwise use local ROI + vision pre-screen
-            env_gem = os.environ.get("GEMINI_API_KEY", "")
-            env_oai = os.environ.get("OPENAI_API_KEY", "")
             if env_gem:
-                provider = "gemini"
-                api_key = env_gem
+                provider, api_key = "gemini", env_gem
             elif env_oai:
-                provider = "openai"
-                api_key = env_oai
+                provider, api_key = "openai", env_oai
+            elif env_ant:
+                provider, api_key = "anthropic", env_ant
             else:
                 return None, None
         else:
+            if env_gem:
+                txt, err = call_external_llm({**settings, "llm_provider": "gemini", "llm_api_key": env_gem}, system_prompt, history, user_message, "")
+                if txt:
+                    return txt, None
+            elif env_oai:
+                txt, err = call_external_llm({**settings, "llm_provider": "openai", "llm_api_key": env_oai}, system_prompt, history, user_message, "")
+                if txt:
+                    return txt, None
+            elif env_groq:
+                txt, err = call_external_llm({**settings, "llm_provider": "openai_compatible", "llm_api_key": env_groq, "llm_model": "llama-3.3-70b-versatile", "ollama_url": "https://api.groq.com/openai/v1/chat/completions"}, system_prompt, history, user_message, "")
+                if txt:
+                    return txt, None
+
             ai_text = _call_pollinations_ai(system_prompt, history, user_message)
             if ai_text:
                 return ai_text, None
-            # Seamless fallback to live multi-source research synthesizer without scary error banner
             return None, None
 
     img_mime = ""
@@ -1420,34 +1438,27 @@ def generate_builtin_clinical_response(
         watch_signs.append("Sudden food refusal >24 hours (>12 hours for rabbits/small mammals), unexplained weight loss, or repeated post-meal vomiting.")
 
     elif findings:
-        # Question-First Live Research Synthesis (replaces predefined boilerplate whenever web research found facts)
+        # Seamless conversational answer using extracted facts (no raw research/citation labels)
         if not direct_answer:
-            f0 = findings[0]
-            direct_answer = f"**Direct Answer (from live research):** {f0['sentence']}"
+            direct_answer = findings[0]["sentence"]
         for f_item in findings[1:3]:
             if f_item["sentence"] not in direct_answer:
-                care_steps.append(f"**Key Research Detail (*{f_item['source_title']}*):** {f_item['sentence']}")
+                care_steps.append(f_item["sentence"])
         if not care_steps and web_results:
             w0 = web_results[0]
             if w0.get("summary") and w0["summary"][:80] not in direct_answer:
-                care_steps.append(f"**Additional Context (*{w0['source_title']}*):** {w0['summary'][:260]}{'...' if len(w0['summary']) > 260 else ''}")
+                care_steps.append(f"{w0['summary'][:240]}{'...' if len(w0['summary']) > 240 else ''}")
         if personalize and pet.get("allergies"):
-            care_steps.append(f"**Allergy Check for {pet['name']}:** Avoid products, foods, or triggers linked to **{pet['allergies']}**.")
+            care_steps.append(f"**Allergy Check for {pet['name']}:** Avoid foods, treats, or products containing **{pet['allergies']}**.")
         if species == "rabbit" and any(w in q for w in ("eat", "poop", "pellet", "stasis", "appetite", "hay")):
-            care_steps.append("**Rabbit Critical Rule:** Unlimited fresh grass hay keeps gut motility moving; >8–12 hours without eating or fecal pellets needs **Soon/Now** exotic vet care.")
+            care_steps.append("**Rabbit Critical Rule:** Keep unlimited fresh grass hay available; >8–12 hours without eating or fecal pellets needs prompt exotic vet care.")
         elif species == "fish":
-            care_steps.append("**Water Quality Check:** Always test Ammonia (0 ppm), Nitrite (0 ppm), Nitrate (<20 ppm), pH, and temperature alongside symptom care.")
+            care_steps.append("**Water Quality Check:** Test Ammonia (0 ppm), Nitrite (0 ppm), Nitrate (<20 ppm), pH, and temperature.")
         elif species == "bird":
-            care_steps.append("**Avian Safety Reminder:** Keep away from cold drafts and non-stick cookware (PTFE/Teflon) fumes; fluffed feathers/tail-bobbing needs prompt avian care.")
+            care_steps.append("**Avian Safety:** Keep away from cold drafts and non-stick cookware (PTFE/Teflon) fumes; check closely for fluffed feathers or tail-bobbing.")
         elif species == "reptile":
-            care_steps.append("**Husbandry Check:** Confirm warm/cool temperatures and linear UVB bulb age (<6–12 months), as lighting & heat drive reptile digestion and immunity.")
-        if web_results:
-            cited = [
-                f"[{w['source_title']}]({w['url']})" if w.get("url") else f"**{w['source_title']}**"
-                for w in web_results[:2]
-            ]
-            care_steps.append(f"**Live Sources Researched:** {' • '.join(cited)}")
-        watch_signs.append("Vomiting/diarrhea >24h, food or water refusal, breathing trouble, severe lethargy, or worsening pain.")
+            care_steps.append("**Habitat Check:** Verify warm/cool temperatures and linear UVB bulb age (<6–12 months).")
+        watch_signs.append("Vomiting/diarrhea >24h, refusing food or water, trouble breathing, severe lethargy, or worsening pain.")
 
     elif any(w in q for w in ["food", "eat", "diet", "feed", "portion", "weight", "nutrition", "hungry", "treat"]) and not direct_answer:
         nut = compute_nutrition_guidance(
@@ -1501,40 +1512,57 @@ def generate_builtin_clinical_response(
             care_steps.append(f"**Recent Habit Context:** Last logged (*{last_h['logged_at']}*): *{last_h['summary']}* (Stool: {last_h['stool_quality']}, Appetite: {last_h['appetite_score']}).")
         watch_signs.append("Blood in vomit/stool, straining without producing urine, repeated retching, pale gums, or worsening lethargy.")
 
+    elif direct_answer:
+        # Food safety, OTC meds, vitals, hydration, or benign behavior verdict already answered directly above
+        if any(fk in q for fk in food_rules):
+            if personalize and pet.get("food"):
+                care_steps.append(f"**Keep Meals Balanced:** Keep treats under ~10% of {pet['name']}'s daily calories alongside *{pet['food']}*.")
+            if personalize and pet.get("allergies"):
+                care_steps.append(f"**Allergy Check for {pet['name']}:** Avoid any ingredients cross-contaminated with **{pet['allergies']}**.")
+            if any(bad in direct_answer.upper() for bad in ("NO —", "NOT RECOMMENDED", "AVOID")):
+                watch_signs.append("Vomiting, repeated drooling, trembling, restlessness, diarrhea, or sudden lethargy after accidental ingestion.")
+            else:
+                care_steps.append("**Safe Serving Tip:** Wash thoroughly, serve plain without salt/sugar/seasonings, and start with a tiny test bite to check tummy tolerance.")
+                watch_signs.append("Soft stool, vomiting, hives/itching, or refusal of regular meals.")
+        elif any(m in q for m in ("ibuprofen", "advil", "tylenol", "acetaminophen", "paracetamol", "naproxen", "aleve", "aspirin", "benadryl", "diphenhydramine")):
+            care_steps.append(f"**Safe Next Step for {pet['name']}:** Contact your veterinarian or ER clinic for a weight-accurate ({pet['weight_kg']} kg), pet-safe prescription.")
+            watch_signs.append("Pale gums, dark/tarry stool, repeated vomiting, tremors, or sudden weakness.")
+        elif any(w in q for w in ("temperature", "normal temp", "body temp", "fever", "how much water", "water intake", "drink enough", "hydration")):
+            care_steps.append(f"**Hydration & Comfort ({species_label}):** Keep fresh, clean water easily accessible and monitor energy and appetite closely.")
+            watch_signs.append("Extreme lethargy, panting at rest, sunken eyes, dry gums, or refusal to drink >24 hours.")
+        else:
+            care_steps.append(f"**Practical Watch for {pet['name']}:** Note how often it happens and whether appetite, stool, and mood stay normal.")
+            watch_signs.append("Sudden pain signs, hiding, vomiting, diarrhea, or appetite loss lasting >24 hours.")
+
     else:
         if not direct_answer:
-            if web_results:
-                w0 = web_results[0]
-                direct_answer = f"**{w0['summary']}**"
-            elif articles:
-                direct_answer = f"**{articles[0]['summary']}**"
+            if articles:
+                direct_answer = f"Here's focused care guidance for **{pet['name']}** ({breed_name} {species_label}): {articles[0]['summary']}"
             else:
-                direct_answer = f"**For {pet['name']} ({breed_name} {species_label}), focus on breed-specific preventive care, balanced nutrition, and early symptom monitoring.**"
+                direct_answer = f"For **{pet['name']}** ({breed_name} {species_label}), daily preventive care, steady hydration, and weight-matched nutrition keep health risks low."
         stage_tip = species_info.get("life_stages", {}).get(pet.get("age_stage", "adult"), "")
-        care_steps.append(f"**Breed & Preventive Focus ({breed_name}):** Watch for *{breed_info.get('watchouts') or 'routine dental, weight, and wellness checks'}*; grooming cadence: *{breed_info.get('grooming', 'standard')}*.")
+        care_steps.append(f"**Breed Focus ({breed_name}):** Keep an eye out for *{breed_info.get('watchouts') or 'routine dental, weight, and wellness checks'}*; grooming: *{breed_info.get('grooming', 'standard')}*.")
         if stage_tip:
-            care_steps.append(f"**Life-Stage Guidance ({pet['age_stage'].title()}):** {stage_tip}")
+            care_steps.append(f"**Life-Stage Tip ({pet['age_stage'].title()}):** {stage_tip}")
         watch_signs.append("Any sudden change in appetite, thirst, bathroom habits, breathing effort, or energy lasting >24 hours.")
 
-    if web_results and direct_answer and web_results[0]["summary"] not in direct_answer:
-        w0 = web_results[0]
-        care_steps.append(f"**Live Internet Reference ({w0['source_title']}):** {w0['summary'][:260]}{'...' if len(w0['summary']) > 260 else ''}")
-
     if not watch_signs:
-        watch_signs.append("Vomiting/diarrhea >24h, refusal of food/water, breathing difficulty, or sudden lethargy.")
+        watch_signs.append("Vomiting/diarrhea lasting >24 hours, refusal of food or water, breathing difficulty, or sudden lethargy.")
 
     if personalize and pet.get("medications"):
-        care_steps.append(f"**Medication Safety Check:** Always verify new supplements or OTC products against **{pet['name']}'s** current medications (*{pet['medications']}*). Never administer human painkillers.")
+        care_steps.append(f"**Medication Check:** Verify any new treats or supplements with **{pet['name']}'s** active meds (*{pet['medications']}*). Never give human painkillers.")
 
+    # Clean, friendly, scannable pet-chatbot card format
+    pet_tag = f"{pet['name']} ({breed_name} {species_label}, {pet['weight_kg']} kg)" if personalize else f"General {species_label} Guidance"
     steps_md = "\n".join(f"- {p}" for p in care_steps)
     watch_md = "\n".join(f"- {w}" for w in watch_signs)
     text = (
-        f"### Urgency Classification: **{urgency}**\n"
         f"{direct_answer}\n\n"
-        f"{intro_context}\n"
+        f"### 💡 Quick Care Guide — {pet_tag}\n"
         f"{steps_md}\n\n"
-        f"**When to Escalate to a Vet:**\n{watch_md}\n\n"
-        f"*Disclaimer: Furry Friend provides general educational guidance and cannot diagnose or prescribe. Click **Talk to Human Vet** anytime for a clinician summary.*"
+        f"### 👀 When to Call the Vet\n"
+        f"{watch_md}\n\n"
+        f"> **Urgency: {urgency}** — *Educational guidance only; consult your veterinarian for diagnosis or dosing.*"
     )
     return text, urgency
 
@@ -1857,22 +1885,10 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             web_enabled = settings.get("internet_search_enabled", "true") == "true"
             web_results = []
             web_findings = []
-            if web_enabled and message and not image_data_url:
-                sp_lbl = ctx["species_info"].get("label", ctx["pet"]["species"])
-                br_nm = ctx["breed_info"].get("name", ctx["pet"]["breed"])
-                web_results = search_web_context(message, sp_lbl, br_nm, pet_name=ctx["pet"]["name"])
-                web_findings = extract_relevant_findings(message, sp_lbl, ctx["pet"]["name"], web_results, limit=4)
-                for wr in web_results[:2]:
-                    sources.append({
-                        "source_type": wr["source_type"],
-                        "source_title": wr["source_title"],
-                        "url": wr.get("url", ""),
-                    })
 
             system_prompt = build_system_prompt(
                 ctx, articles, red_flags, personalize, body_area,
-                image_analysis=image_analysis, web_results=web_results,
-                web_findings=web_findings,
+                image_analysis=image_analysis,
             )
             # For urgent red-flag emergencies under auto internet_ai, prioritize deterministic NOW ER triage immediately
             if red_flags and settings.get("llm_provider", "internet_ai") == "internet_ai":
@@ -1889,17 +1905,17 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             urgency = "Monitor"
             if llm_reply:
                 reply_text = llm_reply
-                if web_results and "http" not in reply_text and "Researched From" not in reply_text:
-                    top_links = " • ".join(
-                        f"[{w['source_title']}]({w['url']})" if w.get("url") else w["source_title"]
-                        for w in web_results[:2]
-                    )
-                    reply_text += f"\n\n**Researched Sources:** {top_links}"
                 if red_flags or "**now**" in llm_reply.lower() or "urgency: now" in llm_reply.lower():
                     urgency = "Now"
                 elif "**soon**" in llm_reply.lower() or "urgency: soon" in llm_reply.lower():
                     urgency = "Soon"
             else:
+                # Only do a silent lookup if no active LLM answered and web search is enabled on text query
+                if web_enabled and message and not image_data_url and not red_flags:
+                    sp_lbl = ctx["species_info"].get("label", ctx["pet"]["species"])
+                    br_nm = ctx["breed_info"].get("name", ctx["pet"]["breed"])
+                    web_results = search_web_context(message, sp_lbl, br_nm, pet_name=ctx["pet"]["name"])
+                    web_findings = extract_relevant_findings(message, sp_lbl, ctx["pet"]["name"], web_results, limit=3)
                 reply_text, urgency = generate_builtin_clinical_response(
                     ctx,
                     message,

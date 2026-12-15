@@ -1266,29 +1266,56 @@ html, body {
 
 /* ---------- Markdown / Prose Helpers inside Chat ---------- */
 .msg-bubble h3, .msg-bubble h4 {
-  margin: 0 0 6px;
-  font-size: 0.98rem;
+  margin: 10px 0 6px;
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: #0369a1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.msg-bubble h3:first-child, .msg-bubble h4:first-child {
+  margin-top: 0;
 }
 .msg-bubble p {
   margin: 0 0 8px;
+  line-height: 1.6;
 }
 .msg-bubble p:last-child {
   margin-bottom: 0;
 }
-.msg-bubble ul {
-  margin: 4px 0 8px;
-  padding-left: 18px;
+.msg-bubble ul, .msg-bubble ol {
+  margin: 4px 0 10px;
+  padding-left: 20px;
 }
 .msg-bubble li {
-  margin-bottom: 4px;
+  margin-bottom: 5px;
+  line-height: 1.55;
+}
+.msg-bubble li strong {
+  color: var(--ink-primary);
+}
+.msg-bubble code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+  font-size: 0.84em;
+  font-weight: 600;
+}
+.msg-bubble hr.msg-divider {
+  border: 0;
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+  margin: 10px 0;
 }
 .msg-bubble blockquote {
-  margin: 8px 0 0;
-  padding: 6px 10px;
-  border-left: 3px solid #38bdf8;
-  background: rgba(224, 242, 254, 0.45);
+  margin: 10px 0 0;
+  padding: 7px 11px;
+  border-left: 3px solid #0ea5e9;
+  background: rgba(224, 242, 254, 0.52);
   border-radius: 0 10px 10px 0;
-  font-size: 0.82rem;
+  font-size: 0.81rem;
+  color: var(--ink-secondary);
 }
 
 /* ---------- Responsive Breakpoints ---------- */

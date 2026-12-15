@@ -46,33 +46,55 @@
     let text = escapeHtml(md || '');
     const lines = text.split('\n');
     let html = '';
-    let inList = false;
+    let listTag = '';
+
+    const closeList = () => {
+      if (listTag) {
+        html += `</${listTag}>`;
+        listTag = '';
+      }
+    };
 
     for (const raw of lines) {
       const line = raw.trim();
-      if (line.startsWith('### ')) {
-        if (inList) { html += '</ul>'; inList = false; }
+      if (!line) {
+        closeList();
+        continue;
+      }
+      if (/^[-*_]{3,}$/.test(line)) {
+        closeList();
+        html += '<hr class="msg-divider" />';
+      } else if (line.startsWith('#### ')) {
+        closeList();
+        html += `<h4>${inlineMd(line.slice(5))}</h4>`;
+      } else if (line.startsWith('### ')) {
+        closeList();
         html += `<h3>${inlineMd(line.slice(4))}</h3>`;
-      } else if (line.startsWith('- ') || line.startsWith('* ')) {
-        if (!inList) { html += '<ul>'; inList = true; }
+      } else if (line.startsWith('## ')) {
+        closeList();
+        html += `<h3>${inlineMd(line.slice(3))}</h3>`;
+      } else if (line.startsWith('- ') || line.startsWith('* ') || line.startsWith('• ')) {
+        if (listTag !== 'ul') { closeList(); html += '<ul>'; listTag = 'ul'; }
         html += `<li>${inlineMd(line.slice(2))}</li>`;
+      } else if (/^\d+\.\s+/.test(line)) {
+        if (listTag !== 'ol') { closeList(); html += '<ol>'; listTag = 'ol'; }
+        html += `<li>${inlineMd(line.replace(/^\d+\.\s+/, ''))}</li>`;
       } else if (line.startsWith('&gt; ')) {
-        if (inList) { html += '</ul>'; inList = false; }
+        closeList();
         html += `<blockquote>${inlineMd(line.slice(5))}</blockquote>`;
-      } else if (!line) {
-        if (inList) { html += '</ul>'; inList = false; }
       } else {
-        if (inList) { html += '</ul>'; inList = false; }
+        closeList();
         html += `<p>${inlineMd(line)}</p>`;
       }
     }
-    if (inList) html += '</ul>';
+    closeList();
     return html;
   }
 
   function inlineMd(s) {
     return s
       .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/\*(.+?)\*/g, '<em>$1</em>');
   }
@@ -200,7 +222,7 @@
   function renderLlmStatus() {
     const prov = state.settings.llm_provider || 'internet_ai';
     const labels = {
-      internet_ai: 'LLM: Internet AI + Web Research',
+      internet_ai: 'LLM: Active Internet AI',
       builtin: 'LLM: Built-in Vet Engine',
       gemini: `LLM: Gemini (${state.settings.llm_model || 'gemini-2.5-flash'})`,
       openai: `LLM: OpenAI (${state.settings.llm_model || 'gpt-4o-mini'})`,
