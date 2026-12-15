@@ -267,12 +267,68 @@
 
     if (pet) {
       const chips = [];
+      const foodLow = (pet.food || '').toLowerCase();
+      const isHerb = pet.species === 'rabbit' || ['guinea_pig', 'chinchilla'].includes(pet.breed);
+      const dietMismatch = foodLow && (
+        (isHerb && /(dog|cat|meat|chicken|kibble|fish)/.test(foodLow)) ||
+        (pet.species === 'cat' && /dog food|dog kibble/.test(foodLow)) ||
+        (pet.species === 'dog' && /cat food|cat kibble/.test(foodLow)) ||
+        (pet.species === 'fish' && /(dog|cat|bread|milk)/.test(foodLow))
+      );
       if (pet.allergies) chips.push(`<span class="tag tag-rose" title="Allergies">Allergy: ${escapeHtml(pet.allergies)}</span>`);
       if (pet.conditions) chips.push(`<span class="tag tag-amber" title="Conditions">${escapeHtml(pet.conditions)}</span>`);
       if (pet.medications) chips.push(`<span class="tag" title="Active Medications">Meds: ${escapeHtml(pet.medications)}</span>`);
-      if (pet.food) chips.push(`<span class="tag" title="Diet">${escapeHtml(pet.food)}</span>`);
+      if (pet.food) {
+        chips.push(dietMismatch
+          ? `<span class="tag tag-rose" title="Diet mismatch detected for ${escapeHtml(pet.species)}">⚠️ Diet Alert: ${escapeHtml(pet.food)}</span>`
+          : `<span class="tag" title="Diet">${escapeHtml(pet.food)}</span>`);
+      }
       if (!chips.length) chips.push(`<span class="tag tag-mint">Healthy baseline</span>`);
       ctxCard.innerHTML = chips.join('');
+
+      // Dynamically tailor quick prompt chips to the active pet & species
+      const spPrompts = {
+        rabbit: [
+          ['🥣 Safe hay & greens', `What is the right daily diet and hay portion for ${pet.name}?`],
+          ['💩 Poop / GI check', `${pet.name} hasn't eaten hay or pooped much today. What should I check?`],
+          ['🥕 Safe treats', `Which veggies and fruits can ${pet.name} safely eat as treats?`],
+          ['👂 Ear & head check', `${pet.name} is shaking their head or scratching ears. Is it serious?`],
+          ['🩺 Wellness summary', `Give me a quick care summary for ${pet.name}`],
+        ],
+        fish: [
+          ['💧 Water parameters', `What water temperature and ammonia levels should ${pet.name} have?`],
+          ['🍽️ Feeding amount', `How much and how often should I feed ${pet.name}?`],
+          ['🫧 Swimming / fins', `${pet.name} looks lethargic or has frayed fins. What should I check?`],
+          ['🩺 Tank summary', `Give me a quick care summary for ${pet.name}`],
+        ],
+        bird: [
+          ['🥗 Pellets & veggies', `What is the healthiest daily diet for ${pet.name}?`],
+          ['🚫 Toxic foods check', `Which household foods and fumes are dangerous for ${pet.name}?`],
+          ['🪶 Feathers & breathing', `${pet.name} seems fluffed up and sleepy. What should I check?`],
+          ['🐾 Biting / behavior', `How do I calmly train and enrich ${pet.name}?`],
+        ],
+        reptile: [
+          ['☀️ Heat & UVB check', `What basking temperature and UVB setup does ${pet.name} need?`],
+          ['🥗 Safe diet & calcium', `What should ${pet.name} eat and how often?`],
+          ['🧬 Shedding / appetite', `${pet.name} isn't eating well lately. What should I check?`],
+          ['🩺 Habitat summary', `Give me a quick care summary for ${pet.name}`],
+        ],
+      };
+      const defaultChips = [
+        ['🍽️ Not eating', `${pet.name} hasn't eaten breakfast today and seems sleepy. What should I check?`],
+        ['🥣 Diet & portion', `What is the right daily food portion and safe treats for ${pet.name}?`],
+        ['👂 Ear itch', `${pet.name} is scratching their ears and shaking their head.`],
+        ['💉 Post-vaccine', `How should I care for ${pet.name} for 48 hours after vaccinations?`],
+        ['🐾 Pain vs behavior', `Is sudden biting or hiding a sign of pain or normal behavior for ${pet.name}?`],
+      ];
+      const activeSet = spPrompts[pet.species] || defaultChips;
+      const qpBox = $('#quickPrompts');
+      if (qpBox) {
+        qpBox.innerHTML = activeSet.map(([lbl, pr]) =>
+          `<button class="quick-chip" data-prompt="${escapeHtml(pr)}">${escapeHtml(lbl)}</button>`
+        ).join('');
+        qpBox.querySelectorAll('.quick-chip').forEach((c) => c.addEventListener('click', () => sendChatMessage(c.dataset.prompt)));
+      }
     }
 
     if (!bucket.messages.length) {
@@ -945,6 +1001,16 @@
       });
     }
     $$('.quick-chip').forEach((c) => c.addEventListener('click', () => sendChatMessage(c.dataset.prompt)));
+    $('#btnClearChat')?.addEventListener('click', async () => {
+      const pet = getActivePet();
+      if (!pet) return;
+      if (!window.confirm(`Clear chat history for ${pet.name}? Profile, health records & reminders stay saved.`)) return;
+      await api(`/api/pets/${pet.id}/chat`, { method: 'DELETE' });
+      const bucket = getActivePetBucket();
+      if (bucket) bucket.messages = [];
+      renderChat();
+      showToast(`Started fresh chat for ${pet.name}`);
+    });
     $('#chatPhotoInput').addEventListener('change', (e) => handlePhotoSelect(e.target.files[0]));
     $('#btnRemovePhoto').addEventListener('click', clearPendingPhoto);
 

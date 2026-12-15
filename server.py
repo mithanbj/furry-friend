@@ -877,6 +877,88 @@ def extract_relevant_findings(query: str, species_label: str, pet_name: str, web
     return [c[3] for c in candidates[:limit]]
 
 
+def evaluate_profile_advisories(ctx: dict, personalize: bool = True) -> dict:
+    """
+    Analyze the active pet's full profile (species, breed, age_stage, weight, diet,
+    allergies, conditions, medications, recent habits, reminders) to surface critical
+    clinical or husbandry alerts for both external LLMs and the built-in engine.
+    """
+    pet = ctx["pet"]
+    species = pet["species"]
+    species_label = ctx["species_info"].get("label", species)
+    food_l = (pet.get("food") or "").lower()
+    allergies = (pet.get("allergies") or "").strip()
+    conditions = (pet.get("conditions") or "").strip()
+    medications = (pet.get("medications") or "").strip()
+
+    diet_alert = ""
+    if personalize and food_l:
+        is_herbivore = species == "rabbit" or pet.get("breed") in ("guinea_pig", "chinchilla")
+        if is_herbivore and any(bad in food_l for bad in ("dog", "cat", "meat", "chicken", "beef", "kibble", "fish")):
+            diet_alert = (
+                f"**Important Diet Fix:** {pet['name']} is a strict herbivore ({species_label}), "
+                f"but diet lists *{pet['food']}*. Replace with 80%+ grass hay (Timothy/Orchard), plain hay pellets, and safe leafy greens."
+            )
+        elif species == "cat" and any(bad in food_l for bad in ("dog food", "dog kibble")):
+            diet_alert = (
+                f"**Important Diet Fix:** {pet['name']} is a Cat (obligate carnivore), "
+                f"but diet lists *{pet['food']}*. Switch to complete cat food with taurine and feline vitamins."
+            )
+        elif species == "dog" and any(bad in food_l for bad in ("cat food", "cat kibble")):
+            diet_alert = (
+                f"**Diet Note:** Logged diet mentions *{pet['food']}*—cat food is too rich in fat/protein for dogs and can upset digestion."
+            )
+        elif species == "fish" and any(bad in food_l for bad in ("dog", "cat", "bread", "milk")):
+            diet_alert = (
+                f"**Tank Diet Note:** *{pet['food']}* pollutes aquarium water; use species-specific fish flakes/pellets."
+            )
+
+    due_reminder = ""
+    if personalize and ctx.get("reminders"):
+        r0 = ctx["reminders"][0]
+        due_reminder = f"{r0['title']} ({r0.get('dosage') or r0['frequency']}, due {r0['next_due']})"
+
+    latest_habit = ""
+    if personalize and ctx.get("habits"):
+        h0 = ctx["habits"][0]
+        rx = f"; reaction: {h0['reaction_notes']}" if h0.get("reaction_notes") else ""
+        latest_habit = f"[{h0['logged_at']}] {h0['summary']} (Appetite: {h0['appetite_score']}, Stool: {h0['stool_quality']}{rx})"
+
+    return {
+        "diet_alert": diet_alert,
+        "allergies": allergies if personalize else "",
+        "conditions": conditions if personalize else "",
+        "medications": medications if personalize else "",
+        "due_reminder": due_reminder,
+        "latest_habit": latest_habit,
+    }
+
+
+def _needs_silent_web_lookup(message: str) -> bool:
+    """Only perform silent Wikipedia/PubMed lookup for specific external disease/drug topics."""
+    q = (message or "").lower()
+    if len(q.split()) <= 2 and any(g in q for g in ("hi", "hello", "hey", "help", "thanks", "ok")):
+        return False
+    built_in_handled = (
+        "portion", "how much food", "calorie", "kcal", "what can i feed", "what should i feed",
+        "what to feed", "what to give", "what i can", "can i give", "can my", "diet",
+        "ibuprofen", "advil", "tylenol", "acetaminophen", "benadryl", "temperature", "fever",
+        "how much water", "hydration", "vaccine", "spay", "neuter", "surgery", "stitches",
+    )
+    if any(b in q for b in built_in_handled):
+        return False
+    specific_ext = (
+        "parvo", "distemper", "rabies", "ringworm", "mange", "giardia", "coccidia", "heartworm",
+        "swim bladder", "ich", "fin rot", "dropsy", "cuniculi", "ecuniculi", "stasis",
+        "kennel cough", "panleukopenia", "fip", "felv", "fiv", "diabetes", "cushing", "addison",
+        "pancreatitis", "kidney", "renal", "arthritis", "hip dysplasia", "luxating patella",
+        "bloat", "gdv", "pyometra", "seizure", "epilepsy", "cataract", "cherry eye",
+        "apoquel", "simparica", "bravecto", "nexgard", "metronidazole", "gabapentin", "rimadyl",
+        "carprofen", "meloxicam", "metacam", "prednisone", "amoxicillin", "clavamox", "trazodone",
+    )
+    return any(s in q for s in specific_ext)
+
+
 def build_system_prompt(
     ctx: dict,
     articles: list[dict],
@@ -892,19 +974,20 @@ def build_system_prompt(
     species_info = ctx["species_info"]
     species_label = species_info.get("label", pet["species"])
     stage_note = species_info.get("life_stages", {}).get(pet.get("age_stage", "adult"), "")
+    advisories = evaluate_profile_advisories(ctx, personalize)
 
     lines = [
-        "You are Furry Friend, a warm, caring AI pet care chatbot.",
+        "You are Furry Friend, a warm, clinically accurate AI pet care chatbot.",
         "CONCISE SUMMARY FORMAT (STRICT — Keep entire reply under ~100 words so it scans in 5 seconds):",
-        "1. First line: 1 crisp friendly sentence directly answering the user's question for their pet by name.",
-        "2. Bullet summary (2–3 short bullets max, ≤15 words each) with specific tips personalized for the pet's breed, allergies, and meds.",
-        "3. One short line: **Vet Watch:** key warning sign to see a vet.",
+        "1. First line: 1 crisp friendly sentence directly answering the user's question for their exact pet by name and species.",
+        "2. Bullet summary (2–3 short bullets max, ≤16 words each) personalized specifically for the pet's species, age stage, weight, allergies, conditions, and meds.",
+        "3. One short line: **Vet Watch:** exact warning sign to see a vet.",
         "4. One short footer: `> **Urgency: Monitor** (or **Soon** / **Now**) — *General guide only; consult your vet.*`",
-        "No long paragraphs, no research citations, and never suggest a documented allergen or human painkillers.",
+        "ACCURACY RULES: Factor species biology FIRST (e.g. Rabbits/Guinea pigs = strict herbivores; Cats = obligate carnivores), warn immediately if a diet/profile mismatch or allergy conflict exists, NEVER recommend human painkillers (ibuprofen/Tylenol/naproxen), and avoid unrelated fluff or academic citations.",
     ]
 
     if personalize:
-        lines.append("\nACTIVE PET DOSSIER (Personalize directly to this animal):")
+        lines.append("\nACTIVE PET DOSSIER (Apply carefully to every answer):")
         lines.append(
             f"- Name: {pet['name']} | Species: {species_label} | Breed: {breed_info.get('name', pet['breed'])} | "
             f"Age: {pet['age_years']} yrs ({pet['age_stage']}) | Weight: {pet['weight_kg']} kg"
@@ -913,6 +996,8 @@ def build_system_prompt(
         lines.append(f"- Existing Conditions: {pet['conditions'] or 'None reported'}")
         lines.append(f"- Current Medications: {pet['medications'] or 'None reported'}")
         lines.append(f"- Diet / Food: {pet['food'] or 'Not specified'} | Activity: {pet['activity_level']} | Lifestyle: {pet['lifestyle']}")
+        if advisories["diet_alert"]:
+            lines.append(f"- CRITICAL DIET MISMATCH ALERT: {advisories['diet_alert']}")
         if breed_info.get("watchouts"):
             lines.append(f"- Breed Predispositions: {breed_info['watchouts']}")
         if stage_note:
@@ -959,10 +1044,10 @@ def _call_pollinations_ai(system_prompt: str, history: list[dict], user_message:
     global _POLLINATIONS_NEXT_OK
     with _POLLINATIONS_LOCK:
         rem = _POLLINATIONS_NEXT_OK - time.time()
-    if rem > 10.0:
+    if rem > 2.5:
         return None
     if rem > 0:
-        time.sleep(rem + 0.4)
+        time.sleep(rem + 0.3)
 
     messages = [{"role": "system", "content": system_prompt[:2800]}]
     for h in history[-4:]:
@@ -1322,51 +1407,86 @@ def generate_builtin_clinical_response(
     if any(t in q for t in soon_triggers):
         urgency = "Soon"
 
-    # --- Step A: Inspect exact user question & produce accurate Direct Answer FIRST ---
+    # --- Step A: Inspect exact user question & evaluate against active pet's full profile ---
+    advisories = evaluate_profile_advisories(ctx, personalize)
     direct_answer = ""
-    allergies_l = (pet.get("allergies") or "").lower()
+    allergies_l = advisories["allergies"].lower()
+    conditions_l = advisories["conditions"].lower()
+    meds_l = advisories["medications"].lower()
+    age_stage = (pet.get("age_stage") or "adult").lower()
+    is_herbivore = species == "rabbit" or pet.get("breed") in ("guinea_pig", "chinchilla")
 
     food_rules = {
-        "banana": ("Yes, in small moderation for dogs, rabbits (tiny treat), and birds", "Bananas are safe and rich in potassium/fiber, but high in natural sugar—offer only 1–2 small slices occasionally. Avoid for diabetic pets or fish."),
-        "apple": ("Yes (without seeds/core) for dogs, rabbits, birds, and guinea pigs", "Apple flesh is a safe crunchy treat; always remove the core and seeds (which contain trace amygdalin/cyanide)."),
-        "blueberr": ("Yes, blueberries are safe and antioxidant-rich", "Safe in small amounts for dogs, birds, and omnivorous small mammals/reptiles; wash thoroughly and serve plain."),
-        "strawberr": ("Yes, strawberries are safe in moderation", "Wash and remove stems; rich in vitamin C and fiber, great in small pieces for dogs, rabbits, and guinea pigs."),
-        "watermelon": ("Yes (seedless, rind removed)", "Hydrating and safe for dogs, birds, and many small mammals in small portions; remove all seeds and rind."),
-        "carrot": ("Yes, carrots are safe for dogs, rabbits, and guinea pigs", "High in vitamin A and fiber. For rabbits/guinea pigs, feed only 1–2 small coin slices as a treat because carrots are higher in sugar than leafy greens."),
-        "pumpkin": ("Yes—plain cooked or canned 100% pure pumpkin is safe", "Plain pumpkin (never spiced pie filling) is gentle soluble fiber that helps mild stool firmness in dogs and cats."),
-        "rice": ("Yes, plain cooked white rice is safe short-term for dogs", "Bland boiled white rice with plain lean protein can help settle mild dog stomach upset; not appropriate for obligate-herbivore rabbits or guinea pigs."),
-        "chicken": ("Plain cooked boneless chicken is generally safe for dogs/cats/ferrets", "Serve unseasoned and boneless only. Never feed cooked chicken bones (they splinter), and avoid as a staple for herbivores or aquarium fish."),
-        "salmon": ("Yes, fully cooked plain salmon is safe and omega-3 rich", "Serve fully cooked without salt, garlic, or onion; avoid raw salmon due to parasite/fluke risk."),
-        "egg": ("Yes, fully cooked plain egg is safe", "Scrambled or boiled plain eggs provide digestible protein for dogs, cats, and omnivorous birds/small mammals; avoid raw egg whites."),
-        "peanut butter": ("Yes for dogs if 100% Xylitol-free", "Always check the ingredient label—**xylitol (birch sugar) is fatally toxic** to dogs. Offer only 1/2–1 tsp unsalted plain peanut butter."),
-        "milk": ("Not recommended for adult dogs, cats, or rabbits", "Most adult pets are lactose-intolerant and milk can trigger diarrhea and gas. Offer fresh water instead."),
-        "cheese": ("Only in tiny plain amounts for dogs if not dairy-sensitive", "High in fat and lactose; avoid for cats, rabbits, birds, reptiles, and pets with pancreatitis or dairy sensitivity."),
-        "bread": ("Plain baked bread is non-toxic in tiny bites, though nutritionally unnecessary", "Never feed **raw yeast dough** (it expands in the stomach and produces toxic alcohol) or raisin/garlic bread."),
-        "avocado": ("NO — Avocado is toxic/fatal for birds, rabbits, and many small pets", "Persin in avocado causes severe myocardial/respiratory failure in birds and rabbits; also risky for dogs/cats due to pit obstruction and GI upset."),
-        "chocolate": ("NO — Chocolate is toxic and potentially fatal", "Contains theobromine and caffeine. Seek emergency care immediately if ingested."),
-        "grape": ("NO — Grapes and raisins are toxic to dogs (and potentially cats)", "Even small amounts can trigger acute kidney failure; seek immediate veterinary care."),
-        "raisin": ("NO — Raisins are highly toxic to dogs", "Even a few raisins can cause acute kidney failure; seek immediate veterinary care."),
-        "onion": ("NO — Onions, garlic, and chives are toxic to dogs, cats, rabbits, and birds", "They damage red blood cells (hemolytic anemia) even when cooked or powdered."),
-        "garlic": ("NO — Garlic is toxic to dogs, cats, rabbits, and birds", "Causes oxidative red blood cell damage; avoid all garlic-seasoned foods."),
-        "xylitol": ("NO — Xylitol (birch sugar) is severely and rapidly fatal to dogs", "Even tiny amounts trigger massive insulin release (life-threatening hypoglycemia) and acute liver failure; seek immediate **Now** emergency vet care."),
-        "birch sugar": ("NO — Birch sugar (xylitol) is rapidly fatal to dogs", "Triggers severe hypoglycemia and liver failure; seek emergency vet care immediately."),
-        "macadamia": ("NO — Macadamia nuts are toxic to dogs", "Can cause hind-limb weakness, tremors, vomiting, and fever within 12 hours."),
-        "lily": ("NO — True lilies (Lilium/Hemerocallis) are fatally toxic to cats", "Even small exposures (pollen, leaves, vase water) cause acute kidney failure in cats; seek immediate **Now** ER care."),
-        "caffeine": ("NO — Caffeine (coffee, tea, energy drinks) is toxic to pets", "Stimulants cause rapid heart rate, tremors, and seizures; seek immediate veterinary care."),
-        "alcohol": ("NO — Alcohol is dangerously toxic to all pets", "Causes hypoglycemia, dangerously low body temperature, and respiratory depression."),
+        "banana": ("Yes, as a rare tiny bite", "Bananas are safe in moderation for dogs, rabbits (tiny sliver), and birds; high in sugar—skip for diabetic pets or fish.", "sweet_fruit"),
+        "apple": ("Yes (seedless/no core)", "Apple flesh is crunchy and safe; remove all seeds/core (amygdalin). Keep tiny for rabbits/diabetic pets.", "sweet_fruit"),
+        "blueberr": ("Yes, antioxidant-rich treat", "Safe washed and plain in small amounts for dogs, birds, and tiny rabbits/small pets.", "fruit"),
+        "strawberr": ("Yes, safe in moderation", "Wash and remove tops; offer small pieces only.", "sweet_fruit"),
+        "watermelon": ("Yes (seedless, no rind)", "Hydrating plain fruit without seeds or rind; offer tiny portions for rabbits and avoid excess sugar.", "sweet_fruit"),
+        "carrot": ("Yes, vitamin-A veggie treat", "Great crunchy treat for dogs and herbivores (1–2 small coin slices for rabbits/guinea pigs due to sugar).", "sweet_fruit"),
+        "pumpkin": ("Yes—plain 100% pure pumpkin", "Plain cooked/canned pumpkin (never spiced pie filling) gently supports digestion in dogs and cats.", "veg"),
+        "rice": ("Yes, plain cooked white rice for dogs short-term", "Bland boiled white rice can soothe mild dog tummy upset; skip for strict herbivore rabbits/guinea pigs.", "grain"),
+        "chicken": ("Plain cooked boneless chicken (carnivores/omnivores only)", "Serve plain/boneless (no cooked bones). Strictly avoid for herbivores and pets with chicken allergy.", "meat"),
+        "salmon": ("Yes, fully cooked plain salmon for dogs/cats", "Omega-3 rich when cooked plain without garlic/onion/salt; high fat may upset pancreatitis-prone pets.", "fatty_meat"),
+        "egg": ("Yes, fully cooked plain egg", "Scrambled or boiled plain egg offers digestible protein for dogs, cats, and omnivorous birds/small pets.", "meat"),
+        "peanut butter": ("Yes for dogs only (100% Xylitol-free)", "Always check labels—**xylitol (birch sugar) is fatally toxic**. Skip for cats, herbivores, or pancreatitis-prone pets.", "rich"),
+        "milk": ("NO — not recommended for adult pets", "Most weaned pets are lactose-intolerant, so milk commonly causes gas and diarrhea. Offer fresh water instead.", "dairy"),
+        "cheese": ("Tiny plain bites for non-sensitive dogs only", "High in fat and lactose—avoid for cats, rabbits, birds, fish, and sensitive-stomach/pancreatitis pets.", "dairy"),
+        "bread": ("Avoid or keep to a rare plain crumb (dogs only)", "Never feed **raw yeast dough** (expands & produces alcohol) or garlic/raisin bread.", "grain"),
+        "dog food": ("Only balanced for dogs", "Complete dog kibble is formulated for canines—harmful long-term for strict herbivore rabbits and lacks taurine for cats.", "petfood_dog"),
+        "cat food": ("Only balanced for cats", "Complete cat food is high-fat/protein with taurine for felines—too rich for dogs and unsafe for herbivores.", "petfood_cat"),
+        "avocado": ("NO — Toxic (Fatal for birds & rabbits)", "Persin in avocado can cause fatal heart/breathing failure in birds & rabbits and GI distress/pit risk in dogs & cats.", "toxin"),
+        "chocolate": ("NO — Fatally toxic to pets", "Contains theobromine & caffeine causing tremors, arrhythmias, and seizures; seek **Now** ER care if eaten.", "toxin_now"),
+        "grape": ("NO — Severely kidney-toxic", "Even a single grape or raisin can cause acute kidney failure in dogs (and possibly cats); seek urgent vet care.", "toxin_now"),
+        "raisin": ("NO — Severely kidney-toxic", "Even tiny amounts can trigger acute kidney failure; seek urgent veterinary care immediately.", "toxin_now"),
+        "onion": ("NO — Toxic to red blood cells", "Onions, chives, and leeks damage red blood cells (anemia) in dogs, cats, rabbits, and birds.", "toxin"),
+        "garlic": ("NO — Toxic to red blood cells", "Garlic causes oxidative blood cell damage in dogs, cats, rabbits, and birds even in powder form.", "toxin"),
+        "xylitol": ("NO — Rapidly fatal (hypoglycemia & liver failure)", "Birch sugar/xylitol causes fatal blood sugar drops & liver injury in dogs; go to an ER vet **Now** if eaten.", "toxin_now"),
+        "birch sugar": ("NO — Rapidly fatal (xylitol)", "Causes severe hypoglycemia and acute liver failure; seek emergency care immediately.", "toxin_now"),
+        "macadamia": ("NO — Toxic to dogs", "Causes hind-leg weakness, vomiting, fever, and tremors within 12 hours.", "toxin"),
+        "lily": ("NO — Fatally kidney-toxic to cats", "Even small pollen or vase-water licks cause acute kidney failure in cats; seek **Now** ER care.", "toxin_now"),
+        "caffeine": ("NO — Dangerous stimulant toxin", "Coffee/tea/energy drinks can trigger severe tachycardia, tremors, and seizures.", "toxin_now"),
+        "alcohol": ("NO — Dangerously toxic to all pets", "Causes hypoglycemia, hypothermia, and respiratory failure; seek urgent care immediately.", "toxin_now"),
     }
 
-    is_portion_query = any(p in q for p in ("portion", "how much food", "calorie", "kcal", "cups", "grams", "daily food"))
+    is_portion_query = any(p in q for p in (
+        "portion", "how much food", "calorie", "kcal", "cups", "grams", "daily food",
+        "what can i feed", "what should i feed", "what to feed", "what can i give", "what i can", "safe food", "good diet",
+    ))
+    food_verdict_tag = ""
     if not is_portion_query:
-        for food_kw, (headline, detail) in food_rules.items():
+        for food_kw, (headline, detail, fcat) in food_rules.items():
             if food_kw in q:
+                food_verdict_tag = fcat
+                if fcat == "toxin_now":
+                    urgency = "Soon"
                 if personalize and allergies_l and food_kw in allergies_l:
                     direct_answer = (
-                        f"**No — avoid {food_kw} for {pet['name']}.** Although {food_kw} can be safe for some pets, "
-                        f"{pet['name']}'s profile lists a documented allergy/sensitivity to **{pet['allergies']}**, so feeding it could trigger a flare-up."
+                        f"**No — avoid {food_kw} for {pet['name']}.** {pet['name']}'s profile lists an allergy/sensitivity to **{advisories['allergies']}**, which could trigger skin, ear, or GI flare-ups."
+                    )
+                elif fcat in ("toxin", "toxin_now"):
+                    direct_answer = f"**{headline}.** {detail}"
+                elif is_herbivore and fcat in ("meat", "fatty_meat", "dairy", "grain", "rich", "petfood_dog", "petfood_cat"):
+                    direct_answer = (
+                        f"**No — avoid {food_kw} for {pet['name']}.** As a herbivorous **{breed_name}**, {pet['name']} must stick to grass hay, plain hay pellets, and leafy greens; {food_kw} can disrupt gut motility."
+                    )
+                elif species == "fish" and fcat != "fruit":
+                    direct_answer = (
+                        f"**No — avoid {food_kw} for {pet['name']}.** Human/land pet foods foul water ammonia rapidly; feed species-appropriate aquatic diet only."
+                    )
+                elif species == "cat" and food_kw in ("peanut butter", "bread", "dog food", "milk", "cheese"):
+                    direct_answer = (
+                        f"**Avoid {food_kw} for {pet['name']}.** Cats are obligate carnivores (and usually lactose-intolerant); stick to complete feline protein diets."
+                    )
+                elif personalize and "diabet" in conditions_l and fcat == "sweet_fruit":
+                    direct_answer = (
+                        f"**Avoid {food_kw} for {pet['name']}.** Even mild fruit/carrot sugars can spike blood glucose with **{advisories['conditions']}**."
+                    )
+                elif personalize and any(c in conditions_l for c in ("pancreatit", "sensitive stomach", "ibd")) and fcat in ("fatty_meat", "rich", "dairy"):
+                    direct_answer = (
+                        f"**Best to skip {food_kw} for {pet['name']}.** Rich or fatty foods can flare **{advisories['conditions']}**."
                     )
                 else:
-                    direct_answer = f"**{headline}.** {detail}"
+                    direct_answer = f"**{headline} for {pet['name']}.** {detail}"
                 break
 
     if not direct_answer and any(m in q for m in ("ibuprofen", "advil", "tylenol", "acetaminophen", "paracetamol", "naproxen", "aleve", "aspirin")):
@@ -1418,134 +1538,159 @@ def generate_builtin_clinical_response(
 
     care_steps = []
     watch_signs = []
+    is_greeting_or_overview = any(g in q for g in ("hi", "hello", "hey", "help", "summary", "check up", "checkup", "how is", "care plan", "tips for")) and len(q.split()) <= 7
 
     if is_portion_query:
         nut = compute_nutrition_guidance(
             species, pet["weight_kg"], pet["age_stage"], pet["activity_level"],
             pet.get("conditions", ""), pet.get("allergies", ""),
         )
-        direct_answer = f"**Daily Portion for {pet['name']}:** {nut['summary']}"
-        if personalize and pet.get("food"):
-            care_steps.append(f"**Current Food:** Currently eating *{pet['food']}* — measure portions cleanly (target BCS 4–5/9).")
+        direct_answer = f"**Optimal Daily Diet for {pet['name']} ({breed_name}, {pet['weight_kg']} kg):** {nut['summary']}"
+        if advisories["diet_alert"]:
+            care_steps.append(advisories["diet_alert"])
+        elif personalize and pet.get("food"):
+            care_steps.append(f"**Current Food:** Keep measuring *{pet['food']}* accurately to maintain a lean 4–5/9 body score.")
         care_steps.append(f"**Avoid:** {nut['avoid_toxins']}")
         if nut["condition_notes"] and personalize:
-            care_steps.append(f"**Profile Note:** {nut['condition_notes'][0]}")
-        watch_signs.append("Refusing food >24h (>12h for rabbits/small mammals), weight loss, or vomiting.")
+            care_steps.append(f"**Health Adjustment:** {nut['condition_notes'][0]}")
+        watch_signs.append("Refusing food >24h (>12h for rabbits/small mammals), sudden weight loss, or vomiting.")
 
     elif findings:
-        # Seamless conversational answer using extracted facts (no raw research/citation labels)
         if not direct_answer:
             direct_answer = findings[0]["sentence"]
         for f_item in findings[1:3]:
             if f_item["sentence"] not in direct_answer:
                 care_steps.append(f_item["sentence"])
-        if not care_steps and web_results:
-            w0 = web_results[0]
-            if w0.get("summary") and w0["summary"][:80] not in direct_answer:
-                care_steps.append(f"{w0['summary'][:240]}{'...' if len(w0['summary']) > 240 else ''}")
-        if personalize and pet.get("allergies"):
-            care_steps.append(f"**Allergy Check for {pet['name']}:** Avoid foods, treats, or products containing **{pet['allergies']}**.")
-        if species == "rabbit" and any(w in q for w in ("eat", "poop", "pellet", "stasis", "appetite", "hay")):
-            care_steps.append("**Rabbit Critical Rule:** Keep unlimited fresh grass hay available; >8–12 hours without eating or fecal pellets needs prompt exotic vet care.")
-        elif species == "fish":
-            care_steps.append("**Water Quality Check:** Test Ammonia (0 ppm), Nitrite (0 ppm), Nitrate (<20 ppm), pH, and temperature.")
-        elif species == "bird":
-            care_steps.append("**Avian Safety:** Keep away from cold drafts and non-stick cookware (PTFE/Teflon) fumes; check closely for fluffed feathers or tail-bobbing.")
-        elif species == "reptile":
-            care_steps.append("**Habitat Check:** Verify warm/cool temperatures and linear UVB bulb age (<6–12 months).")
-        watch_signs.append("Vomiting/diarrhea >24h, refusing food or water, trouble breathing, severe lethargy, or worsening pain.")
+        if advisories["diet_alert"]:
+            care_steps.append(advisories["diet_alert"])
+        if advisories["allergies"]:
+            care_steps.append(f"**Allergy Check:** Avoid products/treats containing **{advisories['allergies']}**.")
+        if advisories["conditions"]:
+            care_steps.append(f"**Condition Care:** Keep *{advisories['conditions']}* management steady while monitoring.")
+        watch_signs.append("Vomiting/diarrhea >24h, refusing food/water, trouble breathing, or severe lethargy.")
 
     elif any(w in q for w in ["food", "eat", "diet", "feed", "portion", "weight", "nutrition", "hungry", "treat"]) and not direct_answer:
         nut = compute_nutrition_guidance(
             species, pet["weight_kg"], pet["age_stage"], pet["activity_level"],
             pet.get("conditions", ""), pet.get("allergies", ""),
         )
-        direct_answer = f"**{nut['summary']}**"
-        care_steps.append(f"**Daily Portion & Energy Target:** {nut['summary']}")
-        if personalize and pet.get("food"):
-            care_steps.append(f"**Current Diet Review:** {pet['name']} is currently on *{pet['food']}*—measure portions with a standard measuring cup or gram scale to keep body condition score at 4–5/9.")
-        care_steps.append(f"**Strictly Avoid / Toxins:** {nut['avoid_toxins']}")
-        if nut["condition_notes"] and personalize:
-            care_steps.extend(f"**Profile Adjustment:** {c}" for c in nut["condition_notes"])
-        watch_signs.append("Sudden food refusal >24 hours (>12 hours for rabbits/small mammals), unexplained weight loss, or repeated post-meal vomiting.")
+        direct_answer = f"**Daily Diet Summary for {pet['name']}:** {nut['summary']}"
+        if advisories["diet_alert"]:
+            care_steps.append(advisories["diet_alert"])
+        elif personalize and pet.get("food"):
+            care_steps.append(f"**Current Diet:** Continue measured portions of *{pet['food']}* matched to {pet['activity_level']} activity.")
+        care_steps.append(f"**Strictly Avoid:** {nut['avoid_toxins']}")
+        watch_signs.append("Food refusal >24h (>12h for rabbits/small mammals) or repeated post-meal vomiting.")
 
     elif any(w in q for w in ["vaccine", "shot", "booster", "spay", "neuter", "surgery", "stitches", "cone", "recover", "incision"]) and not direct_answer:
-        direct_answer = "**Mild sleepiness or injection-site tenderness for 24–48 hours after vaccines is normal; after surgery, keep the recovery cone on 24/7 and restrict jumping for 10–14 days.**"
-        care_steps.append("**First 24–48 Hours Post-Visit:** Mild sleepiness, slightly lower appetite, or localized tenderness at the injection site is common and usually resolves within 48 hours.")
-        care_steps.append("**Incision & Cone Care (if surgical):** Keep the e-collar/recovery suit on continuously for 10–14 days, restrict jumping/running, and inspect the incision twice daily for clean, closed edges.")
-        watch_signs.append("Facial swelling, hives, repeated vomiting, pale gums, incision gaping, pus/foul odor, or refusal to drink.")
+        direct_answer = f"**Mild tiredness or soreness for 24–48h after {pet['name']}'s vaccines is normal; surgical recovery requires a cone 24/7 and rest for 10–14 days.**"
+        care_steps.append("**First 48 Hours:** Offer quiet rest, easy water access, and normal meals; check any incision twice daily.")
+        if advisories["due_reminder"]:
+            care_steps.append(f"**Next Reminder:** {advisories['due_reminder']}.")
+        if age_stage == "juvenile":
+            care_steps.append(f"**Young Pet Caution:** Limit public parks/floors until puppy/kitten vaccine boosters finish.")
+        watch_signs.append("Facial swelling, hives, repeated vomiting, pale gums, or incision oozing/gaping.")
 
-    elif any(w in q for w in ["bark", "bite", "scratch", "chew", "train", "leash", "litter", "crate", "anxious", "scared", "aggress", "scream", "behavior"]) and not direct_answer:
-        direct_answer = "**First rule out pain or medical illness if the behavior started suddenly; if gradual, use short force-free positive-reinforcement redirection paired with breed-appropriate enrichment.**"
-        care_steps.append("**Pain vs. Behavior Screen:** Always rule out pain or medical illness first if the behavior started abruptly (e.g., sudden growling when touched, cat litter avoidance, or avian feather plucking).")
-        care_steps.append(f"**Breed-Tailored Enrichment ({breed_name}):** Energy level is **{breed_info.get('energy', 'Moderate')}**. Meet natural drives with sniff walks, puzzle feeders, or 5-minute force-free reward sessions.")
-        watch_signs.append("Sudden aggression when handled, hiding, vocalizing in pain, or concurrent appetite/bathroom changes.")
+    elif any(w in q for w in ["bark", "bite", "scratch", "chew", "train", "leash", "litter", "crate", "anxious", "scared", "aggress", "scream", "behavior", "hide", "thump"]) and not direct_answer:
+        direct_answer = f"**If this started suddenly, rule out pain first; otherwise guide {pet['name']} with calm positive reinforcement.**"
+        care_steps.append("**Pain Check:** Sudden behavior shifts (flinching, thumping/hiding, litter avoidance) often signal discomfort.")
+        care_steps.append(f"**Breed Match ({breed_name}):** Energy is **{breed_info.get('energy', 'Moderate')}**—use short 5-minute reward training and enrichment toys.")
+        if advisories["conditions"]:
+            care_steps.append(f"**Condition Context:** Watch for flare-ups from *{advisories['conditions']}* during handling.")
+        watch_signs.append("Sudden touch aggression, persistent hiding, painful vocalizing, or appetite/bathroom changes.")
 
     elif any(w in q for w in ["ear", "itch", "scratch", "skin", "rash", "allerg", "paw", "lick"]) and not direct_answer:
-        direct_answer = "**Ear scratching, paw licking, or skin redness commonly stems from allergies, ear yeast/bacteria, or parasites—check for odor, debris, or hot spots and book a Soon vet visit if persistent.**"
-        care_steps.append(f"**Targeted Skin/Ear Care:** Keep skin folds and ears dry after swimming or baths. Wipe paws with a plain damp cloth after grass walks to remove pollen.")
-        if personalize and pet.get("allergies"):
-            care_steps.append(f"**Allergy Trigger Check:** Verify all treats, chews, and toppers are 100% free of **{pet['allergies']}**.")
-        if personalize and ctx["habits"]:
-            last_h = ctx["habits"][0]
-            care_steps.append(f"**Habit Timeline Link:** Recent log (*{last_h['logged_at']}*) noted: *{last_h['summary']}* (Reaction: *{last_h['reaction_notes'] or 'None'}*).")
-        watch_signs.append("Head tilt, foul ear odor, open bleeding hot spots, facial swelling, or intense non-stop scratching.")
+        direct_answer = f"**{pet['name']}'s itching or ear discomfort usually stems from allergies, yeast/bacterial buildup, or parasites.**"
+        care_steps.append("**Gentle Care:** Wipe paws/folds with a plain damp cloth, keep ears dry, and avoid scented shampoos.")
+        if advisories["allergies"]:
+            care_steps.append(f"**Allergy Trigger:** Double-check treats/toppers are 100% free of **{advisories['allergies']}**.")
+        if advisories["latest_habit"]:
+            care_steps.append(f"**Recent Habit Log:** {advisories['latest_habit']}.")
+        watch_signs.append("Head tilt, foul ear odor, bleeding hot spots, facial swelling, or constant scratching.")
 
     elif any(w in q for w in ["vomit", "diarrhea", "stool", "poop", "appetite", "sick", "cough", "limp", "letharg", "eye", "urine", "pee", "tank", "water", "uvb"]) and not direct_answer:
-        direct_answer = f"**Monitor {pet['name']} closely across appetite, hydration, stool/urine output, and energy—if symptoms persist >24 hours or worsen, book a Soon vet visit.**"
-        care_steps.append("**6-Point Home Assessment:** Check *(1) Appetite, (2) Water intake, (3) Stool/urine output, (4) Energy, (5) Visible redness/swelling, (6) Recent foods or medications*. You can also click **🩺 Triage** for an instant urgency score.")
-        if species == "rabbit":
-            care_steps.append("**Rabbit GI Stasis Rule:** Offer fresh grass hay immediately and confirm fecal pellets are normal size/frequency; >8–12 hours without eating or pooping requires **Soon/Now** exotic vet care.")
-        elif species == "fish":
-            care_steps.append("**Aquarium Water Check First:** Test Ammonia (target 0 ppm), Nitrite (0 ppm), Nitrate (<20 ppm), pH, and temperature before adding any tank medications.")
+        if age_stage == "juvenile" and any(w in q for w in ("vomit", "diarrhea", "appetite", "letharg")):
+            urgency = "Soon"
+        if species == "fish":
+            direct_answer = f"**Check {pet['name']}'s tank water quality first, then watch swimming posture, gills, and appetite closely.**"
+            care_steps.append("**Water Parameters First:** Test Ammonia (0 ppm), Nitrite (0 ppm), Nitrate (<20 ppm), pH, and temperature right away.")
+            watch_signs.append("Gasping at the surface, resting on bottom >12h, bulging eyes, swollen scales, or frayed fins.")
         elif species == "bird":
-            care_steps.append("**Avian Airway & Warmth:** Keep away from drafts, Teflon/non-stick cookware fumes, and scented candles; monitor closely for tail-bobbing or sitting fluffed on the cage floor.")
+            direct_answer = f"**Keep {pet['name']} ({breed_name}) warm and quiet while watching breathing, feathers, and droppings—birds hide illness until late.**"
+            care_steps.append("**Avian Safety:** Keep away from drafts and non-stick cookware fumes; tail-bobbing or floor-sitting needs prompt avian care.")
+            watch_signs.append("Sitting fluffed on cage bottom, rhythmic tail-bobbing, nostril/eye discharge, or >12h food refusal.")
         elif species == "reptile":
-            care_steps.append("**Reptile Husbandry Audit:** Verify warm/cool thermal gradient with a digital thermometer, confirm linear UVB bulb age (<6–12 months), and check hydration.")
-        if personalize and ctx["habits"]:
-            last_h = ctx["habits"][0]
-            care_steps.append(f"**Recent Habit Context:** Last logged (*{last_h['logged_at']}*): *{last_h['summary']}* (Stool: {last_h['stool_quality']}, Appetite: {last_h['appetite_score']}).")
-        watch_signs.append("Blood in vomit/stool, straining without producing urine, repeated retching, pale gums, or worsening lethargy.")
+            direct_answer = f"**Audit {pet['name']}'s heat gradient, humidity, and UVB setup alongside appetite and droppings.**"
+            care_steps.append("**Husbandry Check:** Confirm warm/cool thermal gradient and UVB bulb age (<6–12 months).")
+            watch_signs.append("Open-mouth breathing, sunken eyes, swollen jaw/joints, or prolonged lethargy.")
+        elif species == "rabbit":
+            direct_answer = f"**Monitor {pet['name']}'s hay intake and fecal pellets closely—rabbits need gut motility moving continuously.**"
+            care_steps.append("**Rabbit GI Alert:** Offer fresh grass hay immediately and track fecal pellets; >8–12h without eating or pooping needs exotic vet care.")
+            watch_signs.append("No poop pellets or hay refusal >8–12 hours, loud teeth grinding, head tilt, or hunched stillness.")
+        else:
+            direct_answer = f"**Monitor {pet['name']} ({breed_name}, {pet['age_stage']}) across appetite, water intake, stool/urine, and energy—book a Soon vet visit if >24h.**"
+            care_steps.append(f"**Home Triage ({age_stage.title()}):** Keep hydrated with fresh water and use **🩺 Triage** if symptoms persist.")
+            watch_signs.append("Blood in vomit/stool, straining without urine, repeated retching, pale gums, or worsening lethargy.")
+        if advisories["conditions"]:
+            care_steps.append(f"**Profile Watch:** Factor in **{advisories['conditions']}** when judging severity.")
+        if advisories["latest_habit"]:
+            care_steps.append(f"**Recent Habit Log:** {advisories['latest_habit']}.")
 
     elif direct_answer:
-        # Food safety, OTC meds, vitals, hydration, or benign behavior verdict already answered directly above
-        if any(fk in q for fk in food_rules):
-            if personalize and pet.get("food"):
-                care_steps.append(f"**Keep Meals Balanced:** Keep treats under ~10% of {pet['name']}'s daily calories alongside *{pet['food']}*.")
-            if personalize and pet.get("allergies"):
-                care_steps.append(f"**Allergy Check for {pet['name']}:** Avoid any ingredients cross-contaminated with **{pet['allergies']}**.")
-            if any(bad in direct_answer.upper() for bad in ("NO —", "NOT RECOMMENDED", "AVOID")):
-                watch_signs.append("Vomiting, repeated drooling, trembling, restlessness, diarrhea, or sudden lethargy after accidental ingestion.")
+        if food_verdict_tag:
+            if advisories["diet_alert"]:
+                care_steps.append(advisories["diet_alert"])
+            if food_verdict_tag in ("toxin", "toxin_now") or any(tok in direct_answer.lower() for tok in ("no —", "avoid ", "skip ", "not recommended")):
+                care_steps.append(f"**Safe Alternative for {pet['name']}:** Stick to {species_label}-safe diet staples only and watch closely if eaten.")
+                watch_signs.append("Vomiting, drooling, trembling, diarrhea, hiding, or sudden lethargy after ingestion.")
             else:
-                care_steps.append("**Safe Serving Tip:** Wash thoroughly, serve plain without salt/sugar/seasonings, and start with a tiny test bite to check tummy tolerance.")
-                watch_signs.append("Soft stool, vomiting, hives/itching, or refusal of regular meals.")
+                care_steps.append(f"**Portion Rule:** Keep treats under ~10% of {pet['name']}'s daily calories, served plain & washed.")
+                if advisories["allergies"]:
+                    care_steps.append(f"**Allergy Check:** Ensure zero contact with **{advisories['allergies']}**.")
+                watch_signs.append("Soft stool, vomiting, itching/hives, or loss of regular appetite.")
         elif any(m in q for m in ("ibuprofen", "advil", "tylenol", "acetaminophen", "paracetamol", "naproxen", "aleve", "aspirin", "benadryl", "diphenhydramine")):
-            care_steps.append(f"**Safe Next Step for {pet['name']}:** Contact your veterinarian or ER clinic for a weight-accurate ({pet['weight_kg']} kg), pet-safe prescription.")
+            care_steps.append(f"**Safe Action for {pet['name']} ({pet['weight_kg']} kg):** Ask your vet for weight-dosed pet medication.")
             watch_signs.append("Pale gums, dark/tarry stool, repeated vomiting, tremors, or sudden weakness.")
         elif any(w in q for w in ("temperature", "normal temp", "body temp", "fever", "how much water", "water intake", "drink enough", "hydration")):
-            care_steps.append(f"**Hydration & Comfort ({species_label}):** Keep fresh, clean water easily accessible and monitor energy and appetite closely.")
-            watch_signs.append("Extreme lethargy, panting at rest, sunken eyes, dry gums, or refusal to drink >24 hours.")
+            care_steps.append(f"**Comfort Check ({species_label}):** Keep clean water accessible and monitor appetite and breathing.")
+            watch_signs.append("Extreme lethargy, resting panting, dry gums, or refusing water >24h.")
         else:
-            care_steps.append(f"**Practical Watch for {pet['name']}:** Note how often it happens and whether appetite, stool, and mood stay normal.")
-            watch_signs.append("Sudden pain signs, hiding, vomiting, diarrhea, or appetite loss lasting >24 hours.")
+            care_steps.append(f"**Practical Watch for {pet['name']}:** Track frequency alongside normal meals, stool, and mood.")
+            watch_signs.append("Sudden pain signs, hiding, vomiting/diarrhea, or appetite loss >24h.")
+
+    elif is_greeting_or_overview:
+        stage_tip = species_info.get("life_stages", {}).get(age_stage, "")
+        direct_answer = f"**Care Snapshot for {pet['name']}** ({breed_name} {species_label}, {pet['age_years']} yrs / {pet['age_stage']}, {pet['weight_kg']} kg):"
+        if advisories["diet_alert"]:
+            care_steps.append(advisories["diet_alert"])
+        if advisories["due_reminder"]:
+            care_steps.append(f"**Upcoming Care:** {advisories['due_reminder']}.")
+        if advisories["conditions"] or advisories["allergies"]:
+            care_steps.append(f"**Watchouts:** Allergies: *{advisories['allergies'] or 'None'}* • Conditions: *{advisories['conditions'] or 'None'}*.")
+        elif stage_tip:
+            care_steps.append(f"**Life-Stage Focus:** {stage_tip}")
+        if not care_steps:
+            care_steps.append(f"**Breed Watch ({breed_name}):** Keep routine eye on *{breed_info.get('watchouts') or 'weight, teeth, and daily habits'}*.")
+        watch_signs.append("Appetite drop, stool/urine changes, breathing effort, or unusual lethargy >24h.")
 
     else:
-        if not direct_answer:
-            if articles:
-                direct_answer = f"Here's focused care guidance for **{pet['name']}** ({breed_name} {species_label}): {articles[0]['summary']}"
-            else:
-                direct_answer = f"For **{pet['name']}** ({breed_name} {species_label}), daily preventive care, steady hydration, and weight-matched nutrition keep health risks low."
-        stage_tip = species_info.get("life_stages", {}).get(pet.get("age_stage", "adult"), "")
-        care_steps.append(f"**Breed Focus ({breed_name}):** Keep an eye out for *{breed_info.get('watchouts') or 'routine dental, weight, and wellness checks'}*; grooming: *{breed_info.get('grooming', 'standard')}*.")
+        if articles:
+            direct_answer = f"**Care Guide for {pet['name']} ({breed_name} {species_label}):** {articles[0]['summary']}"
+        else:
+            direct_answer = f"**For {pet['name']} ({breed_name} {species_label}, {pet['weight_kg']} kg):** consistent preventive care, species-matched nutrition, and daily habit checks keep risks low."
+        if advisories["diet_alert"]:
+            care_steps.append(advisories["diet_alert"])
+        care_steps.append(f"**Breed Watch ({breed_name}):** Monitor *{breed_info.get('watchouts') or 'dental, weight & wellness'}*; grooming: *{breed_info.get('grooming', 'standard')}*.")
+        stage_tip = species_info.get("life_stages", {}).get(age_stage, "")
         if stage_tip:
-            care_steps.append(f"**Life-Stage Tip ({pet['age_stage'].title()}):** {stage_tip}")
-        watch_signs.append("Any sudden change in appetite, thirst, bathroom habits, breathing effort, or energy lasting >24 hours.")
+            care_steps.append(f"**Life Stage ({age_stage.title()}):** {stage_tip}")
+        watch_signs.append("Any sudden appetite, thirst, bathroom, breathing, or energy change lasting >24h.")
 
     if not watch_signs:
         watch_signs.append("Vomiting/diarrhea >24h, refusing food/water, breathing trouble, or sudden lethargy.")
 
-    if personalize and pet.get("medications") and not any("med" in s.lower() for s in care_steps):
-        care_steps.append(f"**Meds Safety:** Confirm no conflict with *{pet['medications']}*.")
+    if advisories["medications"] and not any("med" in s.lower() for s in care_steps) and len(care_steps) < 3:
+        care_steps.append(f"**Meds Safety:** Confirm no conflict with *{advisories['medications']}*.")
 
     # Compact summary-form pet-chatbot response (easy to scan in 5 seconds)
     compact_steps = care_steps[:3]
@@ -1903,8 +2048,8 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 elif "**soon**" in llm_reply.lower() or "urgency: soon" in llm_reply.lower():
                     urgency = "Soon"
             else:
-                # Only do a silent lookup if no active LLM answered and web search is enabled on text query
-                if web_enabled and message and not image_data_url and not red_flags:
+                # Only do a silent lookup for specific external clinical/medication queries when no active LLM replied
+                if web_enabled and message and not image_data_url and not red_flags and _needs_silent_web_lookup(message):
                     sp_lbl = ctx["species_info"].get("label", ctx["pet"]["species"])
                     br_nm = ctx["breed_info"].get("name", ctx["pet"]["breed"])
                     web_results = search_web_context(message, sp_lbl, br_nm, pet_name=ctx["pet"]["name"])
@@ -2310,6 +2455,16 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path.startswith("/api/pets/") and path.endswith("/chat"):
+            pid = int(path.split("/")[3])
+            with DB_LOCK:
+                conn = get_conn()
+                conn.execute("DELETE FROM chat_messages WHERE pet_id = ?", (pid,))
+                conn.commit()
+                conn.close()
+            self._send_json({"cleared_chat_for": pid})
+            return
 
         if path.startswith("/api/pets/"):
             pid = int(path.rsplit("/", 1)[-1])
