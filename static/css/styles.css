@@ -292,6 +292,7 @@ html, body {
   flex-direction: column;
   gap: 10px;
   max-width: 1760px;
+  width: 100%;
   margin: 0 auto;
   padding: 10px 14px;
   min-height: 100vh;
@@ -487,6 +488,7 @@ html, body {
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+  max-width: 100%;
 }
 
 /* Top Bar */
@@ -621,11 +623,18 @@ html, body {
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+.tab-view {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* ---------- Chat & Triage View (Horizontal Context Strip + Full-Width Chat) ---------- */
 .chat-layout {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .chat-context-strip {
@@ -665,8 +674,10 @@ html, body {
 .chat-box {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 268px);
-  min-height: 360px;
+  height: calc(100vh - 304px);
+  min-height: 340px;
+  min-width: 0;
+  max-width: 100%;
   padding: 12px 16px;
 }
 
@@ -1406,8 +1417,12 @@ html, body {
     font-size: 0.72rem;
   }
   .chat-box {
-    min-height: 360px;
+    height: auto;
+    min-height: 340px;
     max-height: none;
+  }
+  .chat-quick-prompts {
+    max-width: 100%;
   }
   .msg-row {
     max-width: 96%;

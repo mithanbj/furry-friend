@@ -608,7 +608,7 @@ def _fetch_wikipedia_research(topic_terms: str, species_label: str, headers: dic
             return results
 
         vet_hints = ("dog", "cat", "canine", "feline", "rabbit", "bird", "avian", "fish", "reptile", "veterinary", "animal", "pet", "toxic", "poison", "disease", "syndrome", "virus", "infection", "health")
-        bad_hints = ("(film)", "(song)", "(album)", "(band)", "(novel)", "disambiguation", "(tv series)")
+        bad_hints = ("(film)", "(song)", "(album)", "(band)", "(novel)", "disambiguation", "(tv series)", "fictional", "character", "alice", "disney", "cartoon", "anime", "video game", "comic")
 
         def score_hit(idx_hit):
             idx, h = idx_hit
