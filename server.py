@@ -1424,14 +1424,13 @@ def generate_builtin_clinical_response(
             species, pet["weight_kg"], pet["age_stage"], pet["activity_level"],
             pet.get("conditions", ""), pet.get("allergies", ""),
         )
-        direct_answer = f"**{nut['summary']}**"
-        care_steps.append(f"**Daily Portion & Energy Target:** {nut['summary']}")
+        direct_answer = f"**Daily Portion for {pet['name']}:** {nut['summary']}"
         if personalize and pet.get("food"):
-            care_steps.append(f"**Current Diet Review:** {pet['name']} is currently on *{pet['food']}*—measure portions with a standard measuring cup or gram scale to keep body condition score at 4–5/9.")
-        care_steps.append(f"**Strictly Avoid / Toxins:** {nut['avoid_toxins']}")
+            care_steps.append(f"**Current Food:** Currently eating *{pet['food']}* — measure portions cleanly (target BCS 4–5/9).")
+        care_steps.append(f"**Avoid:** {nut['avoid_toxins']}")
         if nut["condition_notes"] and personalize:
-            care_steps.extend(f"**Profile Adjustment:** {c}" for c in nut["condition_notes"])
-        watch_signs.append("Sudden food refusal >24 hours (>12 hours for rabbits/small mammals), unexplained weight loss, or repeated post-meal vomiting.")
+            care_steps.append(f"**Profile Note:** {nut['condition_notes'][0]}")
+        watch_signs.append("Refusing food >24h (>12h for rabbits/small mammals), weight loss, or vomiting.")
 
     elif findings:
         # Seamless conversational answer using extracted facts (no raw research/citation labels)
