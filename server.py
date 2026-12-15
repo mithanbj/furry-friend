@@ -1427,7 +1427,7 @@ def generate_builtin_clinical_response(
         "sneez", "eye", "ear", "itch", "scratch", "lump", "swelling", "pain",
         "stasis", "fin rot", "cloudy", "shake", "blood", "uti", "pee", "urine",
     ]
-    if any(t in q for t in soon_triggers):
+    if any(t in q for t in soon_triggers) or (species == "rabbit" and any(r in q for r in ("poop", "not eat", "hasn't eat", "haven't eat", "has not eat"))):
         urgency = "Soon"
 
     # --- Step A: Inspect exact user question & evaluate against active pet's full profile ---
@@ -1563,6 +1563,12 @@ def generate_builtin_clinical_response(
     watch_signs = []
     is_greeting_or_overview = any(g in q for g in ("hi", "hello", "hey", "help", "summary", "check up", "checkup", "how is", "care plan", "tips for")) and len(q.split()) <= 7
 
+    is_clinical_symptom = any(s in q for s in (
+        "vomit", "diarrhea", "stool", "poop", "appetite", "sick", "cough", "limp", "letharg",
+        "eye", "urine", "pee", "tank", "water", "uvb", "stasis", "not eat", "hasn't eat",
+        "haven't eat", "has not eat", "won't eat", "refus", "isn't eat",
+    ))
+
     if is_portion_query:
         nut = compute_nutrition_guidance(
             species, pet["weight_kg"], pet["age_stage"], pet["activity_level"],
@@ -1594,7 +1600,7 @@ def generate_builtin_clinical_response(
             care_steps.append(f"**Condition Care:** Keep *{advisories['conditions']}* management steady while monitoring.")
         watch_signs.append("Vomiting/diarrhea >24h, refusing food/water, trouble breathing, or severe lethargy.")
 
-    elif any(w in q for w in ["food", "eat", "diet", "feed", "portion", "weight", "nutrition", "hungry", "treat"]) and not direct_answer:
+    elif any(w in q for w in ["food", "eat", "diet", "feed", "portion", "weight", "nutrition", "hungry", "treat"]) and not direct_answer and not is_clinical_symptom:
         nut = compute_nutrition_guidance(
             species, pet["weight_kg"], pet["age_stage"], pet["activity_level"],
             pet.get("conditions", ""), pet.get("allergies", ""),
