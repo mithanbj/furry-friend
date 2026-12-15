@@ -118,6 +118,37 @@
       <!-- ===================== TAB 1: AI CARE CHAT & TRIAGE ===================== -->
       <section class="tab-view active" id="tab-chat">
         <div class="chat-layout">
+          <!-- Horizontal Top Context Strip -->
+          <div class="chat-context-strip">
+            <div class="glass-panel section-card" style="padding:12px 14px;">
+              <div class="section-header" style="margin-bottom:6px; padding-bottom:6px;">
+                <h3 class="section-title" style="font-size:0.94rem;">Personalized Memory</h3>
+                <span class="tag tag-mint" id="memoryStateTag">Active</span>
+              </div>
+              <div id="chatPetContextCard"></div>
+            </div>
+
+            <div class="glass-panel section-card" style="padding:12px 14px;">
+              <div class="section-header" style="margin-bottom:8px; padding-bottom:6px;">
+                <h3 class="section-title" style="font-size:0.94rem;">Quick Care Tools</h3>
+              </div>
+              <div class="quick-tools-row">
+                <button class="btn-glass btn-sm" id="btnOpenTriageSide">🩺 Symptom Triage</button>
+                <button class="btn-glass btn-sm" id="btnOpenHandoffSide">📋 Hand Off to Vet</button>
+                <button class="btn-glass btn-sm" id="btnGotoHabitsSide">📝 Log Habit / Stool</button>
+              </div>
+            </div>
+
+            <div class="glass-panel section-card" style="padding:12px 14px;">
+              <div class="section-header" style="margin-bottom:6px; padding-bottom:6px;">
+                <h3 class="section-title" style="font-size:0.94rem;">Red-Flag Safety Watch</h3>
+              </div>
+              <p style="margin:0; font-size:0.76rem; color:var(--ink-muted); line-height:1.42;">
+                Auto-escalates: <strong>breathing trouble, seizures, bleeding, poisoning, bloat, urinary block, rabbit GI stasis, or bird tail-bobbing</strong>.
+              </p>
+            </div>
+          </div>
+
           <div class="chat-box glass-panel">
             <div class="chat-box-header">
               <div style="display:flex; align-items:center; gap:8px;">
@@ -168,37 +199,6 @@
                 <textarea class="composer-input" id="chatInput" rows="1" placeholder="Ask about symptoms, diet, meds, or upload a photo..."></textarea>
                 <button class="btn-primary" id="btnSendChat" type="button">Send</button>
               </div>
-            </div>
-          </div>
-
-          <!-- Right Context Rail -->
-          <div style="display:flex; flex-direction:column; gap:10px;">
-            <div class="glass-panel section-card">
-              <div class="section-header" style="margin-bottom:10px;">
-                <h3 class="section-title">Personalized Memory</h3>
-                <span class="tag tag-mint" id="memoryStateTag">Active</span>
-              </div>
-              <div id="chatPetContextCard"></div>
-            </div>
-
-            <div class="glass-panel section-card">
-              <div class="section-header" style="margin-bottom:10px;">
-                <h3 class="section-title">Quick Care Tools</h3>
-              </div>
-              <div style="display:flex; flex-direction:column; gap:8px;">
-                <button class="btn-glass" id="btnOpenTriageSide" style="justify-content:flex-start;">🩺 Structured Symptom Triage</button>
-                <button class="btn-glass" id="btnOpenHandoffSide" style="justify-content:flex-start;">📋 Summarize &amp; Hand Off to Vet</button>
-                <button class="btn-glass" id="btnGotoHabitsSide" style="justify-content:flex-start;">📝 Log Meal, Mood, Stool or Reaction</button>
-              </div>
-            </div>
-
-            <div class="glass-panel section-card">
-              <div class="section-header" style="margin-bottom:8px;">
-                <h3 class="section-title">Red-Flag Safety Watch</h3>
-              </div>
-              <p style="margin:0; font-size:0.79rem; color:var(--ink-muted); line-height:1.5;">
-                Automatic instant escalation for: <strong>breathing difficulty, seizures, uncontrolled bleeding, poisoning, bloat/retching, inability to urinate, rabbit GI stasis, or bird tail-bobbing</strong>.
-              </p>
             </div>
           </div>
         </div>
@@ -399,18 +399,22 @@
           </div>
         </div>
 
-        <!-- Subtab: Digital Health Records & Weight Chart -->
+        <!-- Subtab: Digital Health Records & Weight Chart (3 Horizontal Columns) -->
         <div class="subtab-panel" id="w-records" style="display:none;">
-          <div class="grid-2">
+          <div class="grid-3">
             <div class="glass-panel section-card">
               <div class="section-header">
                 <h3 class="section-title">Weight Trend Chart</h3>
                 <span class="tag tag-mint">Auto-updated</span>
               </div>
-              <div id="weightChartBox" class="form-section-box" style="min-height:175px; display:flex; align-items:center; justify-content:center;"></div>
+              <div id="weightChartBox" class="form-section-box" style="min-height:200px; display:flex; align-items:center; justify-content:center; margin-bottom:0;"></div>
+            </div>
 
-              <form id="recordForm" class="form-section-box" style="margin-bottom:0;">
-                <div class="form-section-title">Upload Certificate, Lab Report or Weight</div>
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Upload Certificate / Lab</h3>
+              </div>
+              <form id="recordForm">
                 <div class="grid-2">
                   <div class="field-group">
                     <label class="field-label">Record Type</label>
@@ -454,7 +458,7 @@
                 <h3 class="section-title">Digital Health Vault</h3>
                 <span class="tag">Stored Locally</span>
               </div>
-              <div id="recordsList" class="timeline-list scroll-area" style="max-height:540px;"></div>
+              <div id="recordsList" class="timeline-list scroll-area" style="max-height:420px;"></div>
             </div>
           </div>
         </div>
@@ -555,17 +559,16 @@
 
       <!-- ===================== TAB 4: BEHAVIOR & TRAINING ===================== -->
       <section class="tab-view" id="tab-behavior">
-        <div class="grid-2">
-          <!-- Left Column: Behavior Triage + Breed & Age Guidance -->
-          <div style="display:flex; flex-direction:column; gap:16px;">
-            <div class="glass-panel section-card">
-              <div class="section-header">
-                <h3 class="section-title">Behavior Triage (Normal vs. Pain / Illness)</h3>
-              </div>
-              <form id="behaviorTriageForm">
+        <div class="grid-2" style="margin-bottom:12px;">
+          <div class="glass-panel section-card">
+            <div class="section-header">
+              <h3 class="section-title">Behavior Triage (Normal vs. Pain / Illness)</h3>
+            </div>
+            <form id="behaviorTriageForm">
+              <div class="grid-2">
                 <div class="field-group">
                   <label class="field-label">Describe the behavior</label>
-                  <input class="glass-input" id="btDesc" required placeholder="e.g. Sudden growling when picked up, litter box accidents, chewing shoes" />
+                  <input class="glass-input" id="btDesc" required placeholder="e.g. Sudden growling when picked up, litter box accidents" />
                 </div>
                 <div class="field-group">
                   <label class="field-label">How did it start?</label>
@@ -575,7 +578,9 @@
                     <option>After household change / stress</option>
                   </select>
                 </div>
-                <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:12px; font-size:0.83rem;">
+              </div>
+              <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; justify-content:space-between; font-size:0.83rem;">
+                <div style="display:flex; gap:14px; flex-wrap:wrap;">
                   <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
                     <input type="checkbox" id="btTouch" /> Flinches or reacts when touched
                   </label>
@@ -584,116 +589,111 @@
                   </label>
                 </div>
                 <button type="submit" class="btn-primary btn-sm">Analyze Behavior</button>
-              </form>
-              <div id="behaviorTriageResult" style="margin-top:12px;"></div>
-            </div>
-
-            <div class="glass-panel section-card">
-              <div class="section-header">
-                <h3 class="section-title">Breed-Specific &amp; Age-Stage Guidance</h3>
               </div>
-              <div id="breedAgeGuidanceBox" style="font-size:0.85rem; line-height:1.55;"></div>
-            </div>
+            </form>
+            <div id="behaviorTriageResult" style="margin-top:12px;"></div>
           </div>
 
-          <!-- Right Column: Positive Reinforcement Plans & Behavior History -->
-          <div style="display:flex; flex-direction:column; gap:16px;">
-            <div class="glass-panel section-card">
-              <div class="section-header">
-                <h3 class="section-title">Positive-Reinforcement Training Plans</h3>
-                <span class="tag tag-mint">Force-Free</span>
-              </div>
-              <div id="trainingPlansList" class="timeline-list scroll-area" style="max-height:360px;"></div>
+          <div class="glass-panel section-card">
+            <div class="section-header">
+              <h3 class="section-title">Positive-Reinforcement Training Plans</h3>
+              <span class="tag tag-mint">Force-Free</span>
             </div>
+            <div id="trainingPlansList" class="timeline-list scroll-area" style="max-height:300px;"></div>
+          </div>
+        </div>
 
-            <div class="glass-panel section-card">
-              <div class="section-header">
-                <h3 class="section-title">Behavior &amp; Trigger History</h3>
-              </div>
-              <form id="behaviorLogForm" class="form-section-box">
-                <div class="grid-2">
-                  <input class="glass-input" id="blTitle" required placeholder="Behavior / training milestone" />
-                  <input class="glass-input" id="blTrigger" placeholder="Trigger or distraction" />
-                </div>
-                <div style="display:flex; gap:8px; margin-top:8px;">
-                  <input class="glass-input" id="blOutcome" placeholder="Outcome &amp; preference (e.g. loved freeze-dried liver)" />
+        <div class="grid-2">
+          <div class="glass-panel section-card">
+            <div class="section-header">
+              <h3 class="section-title">Breed-Specific &amp; Age-Stage Guidance</h3>
+            </div>
+            <div id="breedAgeGuidanceBox" style="font-size:0.85rem; line-height:1.55;"></div>
+          </div>
+
+          <div class="glass-panel section-card">
+            <div class="section-header">
+              <h3 class="section-title">Behavior &amp; Trigger History</h3>
+            </div>
+            <form id="behaviorLogForm" class="form-section-box">
+              <div class="grid-3">
+                <input class="glass-input" id="blTitle" required placeholder="Behavior / milestone" />
+                <input class="glass-input" id="blTrigger" placeholder="Trigger or distraction" />
+                <div style="display:flex; gap:6px;">
+                  <input class="glass-input" id="blOutcome" placeholder="Outcome &amp; preference" />
                   <button type="submit" class="btn-primary btn-sm">Log</button>
                 </div>
-              </form>
-              <div id="behaviorHistoryList" class="timeline-list scroll-area" style="max-height:240px;"></div>
-            </div>
+              </div>
+            </form>
+            <div id="behaviorHistoryList" class="timeline-list scroll-area" style="max-height:210px;"></div>
           </div>
         </div>
       </section>
 
       <!-- ===================== TAB 5: SAFETY, VET HANDOFF & PRIVACY ===================== -->
       <section class="tab-view" id="tab-safety">
-        <div class="grid-2">
-          <!-- Left Column: Vet-Reviewed Knowledge Base & Emergency Directory -->
-          <div style="display:flex; flex-direction:column; gap:16px;">
-            <div class="glass-panel section-card">
-              <div class="section-header">
-                <h3 class="section-title">Vet-Reviewed Knowledge Base</h3>
-                <span class="tag">Source-Backed</span>
-              </div>
-              <input class="glass-input" id="kbSearchInput" placeholder="Search veterinary articles (e.g. rabbit stasis, cat urinary, fish ammonia, post-op)..." style="margin-bottom:12px;" />
-              <div id="kbArticlesList" class="timeline-list scroll-area" style="max-height:310px;"></div>
+        <div class="grid-2" style="margin-bottom:12px;">
+          <div class="glass-panel section-card">
+            <div class="section-header">
+              <h3 class="section-title">Vet-Reviewed Knowledge Base</h3>
+              <span class="tag">Source-Backed</span>
             </div>
-
-            <div class="glass-panel section-card">
-              <div class="section-header">
-                <h3 class="section-title">24-Hour Emergency Clinics &amp; Hotlines</h3>
-              </div>
-              <div id="emergencyDirectoryList" class="timeline-list scroll-area" style="max-height:270px;"></div>
-            </div>
+            <input class="glass-input" id="kbSearchInput" placeholder="Search veterinary articles (e.g. rabbit stasis, cat urinary, fish ammonia, post-op)..." style="margin-bottom:10px;" />
+            <div id="kbArticlesList" class="timeline-list scroll-area" style="max-height:260px;"></div>
           </div>
 
-          <!-- Right Column: Vet Handoff Queue & Privacy Controls -->
-          <div style="display:flex; flex-direction:column; gap:16px;">
-            <div class="glass-panel section-card">
-              <div class="section-header">
-                <h3 class="section-title">Human Override &amp; Vet Handoff Queue</h3>
-                <button class="btn-primary btn-sm" id="btnTriggerHandoffTab">+ Send Case to Vet</button>
-              </div>
-              <div id="vetHandoffsList" class="timeline-list scroll-area" style="max-height:260px;"></div>
+          <div class="glass-panel section-card">
+            <div class="section-header">
+              <h3 class="section-title">Human Override &amp; Vet Handoff Queue</h3>
+              <button class="btn-primary btn-sm" id="btnTriggerHandoffTab">+ Send Case to Vet</button>
+            </div>
+            <div id="vetHandoffsList" class="timeline-list scroll-area" style="max-height:290px;"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="glass-panel section-card">
+            <div class="section-header">
+              <h3 class="section-title">24-Hour Emergency Clinics &amp; Hotlines</h3>
+            </div>
+            <div id="emergencyDirectoryList" class="timeline-list scroll-area" style="max-height:250px;"></div>
+          </div>
+
+          <div class="glass-panel section-card">
+            <div class="section-header">
+              <h3 class="section-title">Privacy &amp; Data Controls</h3>
+              <span class="tag tag-mint">Owner Controlled</span>
+            </div>
+            <div class="grid-3" style="font-size:0.82rem;">
+              <label class="timeline-item" style="cursor:pointer; align-items:center;">
+                <div>
+                  <strong>Personalized History</strong>
+                  <div style="font-size:0.72rem; color:var(--ink-muted);">Use pet logs in AI answers</div>
+                </div>
+                <input type="checkbox" class="glass-switch" id="privPersonalize" checked />
+              </label>
+              <label class="timeline-item" style="cursor:pointer; align-items:center;">
+                <div>
+                  <strong>Photo Retention</strong>
+                  <div style="font-size:0.72rem; color:var(--ink-muted);">Keep images in history</div>
+                </div>
+                <input type="checkbox" class="glass-switch" id="privPhoto" checked />
+              </label>
+              <label class="timeline-item" style="cursor:pointer; align-items:center;">
+                <div>
+                  <strong>Vet Handoff Share</strong>
+                  <div style="font-size:0.72rem; color:var(--ink-muted);">Export summaries to vets</div>
+                </div>
+                <input type="checkbox" class="glass-switch" id="privVetShare" checked />
+              </label>
             </div>
 
-            <div class="glass-panel section-card">
-              <div class="section-header">
-                <h3 class="section-title">Privacy &amp; Data Controls</h3>
-                <span class="tag tag-mint">Owner Controlled</span>
-              </div>
-              <div style="display:flex; flex-direction:column; gap:10px; font-size:0.85rem;">
-                <label class="timeline-item" style="cursor:pointer; align-items:center;">
-                  <div>
-                    <strong>Personalized History Context</strong>
-                    <div style="font-size:0.76rem; color:var(--ink-muted);">Use pet's allergies, past symptoms, and logs in AI responses</div>
-                  </div>
-                  <input type="checkbox" class="glass-switch" id="privPersonalize" checked />
-                </label>
-                <label class="timeline-item" style="cursor:pointer; align-items:center;">
-                  <div>
-                    <strong>Photo Check Retention</strong>
-                    <div style="font-size:0.76rem; color:var(--ink-muted);">Store uploaded skin/ear/eye/stool images in chat history</div>
-                  </div>
-                  <input type="checkbox" class="glass-switch" id="privPhoto" checked />
-                </label>
-                <label class="timeline-item" style="cursor:pointer; align-items:center;">
-                  <div>
-                    <strong>Allow Veterinarian Handoff Sharing</strong>
-                    <div style="font-size:0.76rem; color:var(--ink-muted);">Permit exporting case summaries to a human veterinarian</div>
-                  </div>
-                  <input type="checkbox" class="glass-switch" id="privVetShare" checked />
-                </label>
-              </div>
-
-              <div class="danger-zone-box">
-                <div class="form-section-title" style="color:#be123c; margin-bottom:8px;">Data Export &amp; Deletion</div>
-                <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                  <button class="btn-glass btn-sm" id="btnExportPetJson">⬇️ Export Active Pet JSON</button>
-                  <button class="btn-danger btn-sm" id="btnWipePetHistory">🗑️ Wipe Pet History</button>
-                  <button class="btn-danger btn-sm" id="btnDeleteActivePet">❌ Delete Pet Profile</button>
-                </div>
+            <div class="danger-zone-box">
+              <div class="form-section-title" style="color:#be123c; margin-bottom:8px;">Data Export &amp; Deletion</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn-glass btn-sm" id="btnExportPetJson">⬇️ Export Active Pet JSON</button>
+                <button class="btn-danger btn-sm" id="btnWipePetHistory">🗑️ Wipe Pet History</button>
+                <button class="btn-danger btn-sm" id="btnDeleteActivePet">❌ Delete Pet Profile</button>
               </div>
             </div>
           </div>

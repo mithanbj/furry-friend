@@ -286,33 +286,39 @@ html, body {
   font-size: 0.79rem;
 }
 
-/* ---------- App Layout Shell ---------- */
+/* ---------- App Layout Shell (Horizontal First) ---------- */
 .app-shell {
-  display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
-  gap: 12px;
-  max-width: 1720px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 1760px;
   margin: 0 auto;
-  padding: 12px;
+  padding: 10px 14px;
   min-height: 100vh;
 }
 
 .sidebar {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 12px;
-  height: calc(100vh - 24px);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  height: auto;
   position: sticky;
-  top: 12px;
+  top: 10px;
+  z-index: 35;
+  flex-wrap: wrap;
 }
 
 .brand-header {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 2px 6px 12px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+  gap: 10px;
+  padding: 0 14px 0 0;
+  border-bottom: none;
+  border-right: 1px solid rgba(148, 163, 184, 0.22);
+  flex-shrink: 0;
 }
 
 .brand-logo {
@@ -344,34 +350,37 @@ html, body {
   font-weight: 500;
 }
 
-/* Nav Links */
+/* Nav Links (Horizontal Bar) */
 .nav-list {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 10px 14px;
-  border-radius: 15px;
+  gap: 8px;
+  padding: 8px 13px;
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
   font-family: inherit;
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
   text-align: left;
+  white-space: nowrap;
   transition: all 0.28s var(--spring);
 }
 
 .nav-item:hover {
-  background: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.65);
   color: var(--ink-primary);
-  transform: translateX(3px);
+  transform: translateY(-2px);
 }
 
 .nav-item.active {
@@ -387,46 +396,56 @@ html, body {
   flex-shrink: 0;
 }
 
-/* Sidebar Pet Switcher */
+/* Horizontal Pet Switcher Strip */
 .sidebar-pets {
-  margin-top: auto;
+  margin-top: 0;
+  margin-left: auto;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid rgba(148, 163, 184, 0.18);
+  padding-top: 0;
+  padding-left: 12px;
+  border-top: none;
+  border-left: 1px solid rgba(148, 163, 184, 0.22);
 }
 
 .sidebar-section-label {
-  font-size: 0.71rem;
+  font-size: 0.7rem;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.07em;
+  letter-spacing: 0.06em;
   color: var(--ink-muted);
-  padding: 0 6px;
+  padding: 0;
   display: flex;
-  justify-content: space-between;
+  gap: 6px;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .pet-pill-list {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   gap: 6px;
-  max-height: 205px;
-  overflow-y: auto;
+  max-height: none;
+  max-width: 390px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px;
 }
 
 .pet-pill {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-  border-radius: 16px;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
   border: 1.5px solid transparent;
-  background: rgba(255, 255, 255, 0.44);
+  background: rgba(255, 255, 255, 0.48);
   cursor: pointer;
   text-align: left;
+  flex-shrink: 0;
   transition: all 0.25s var(--spring);
 }
 
@@ -602,19 +621,38 @@ html, body {
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-/* ---------- Chat & Triage View ---------- */
+/* ---------- Chat & Triage View (Horizontal Context Strip + Full-Width Chat) ---------- */
 .chat-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-context-strip {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 294px;
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: 1.45fr 1.15fr 0.85fr;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.quick-tools-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.memory-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
 }
 
 .chat-box {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 150px);
-  min-height: 520px;
+  height: calc(100vh - 320px);
+  min-height: 410px;
   padding: 12px 14px;
 }
 
@@ -977,9 +1015,10 @@ html, body {
 /* ---------- Species & Breed Icon Gallery ---------- */
 .species-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  grid-template-columns: repeat(7, minmax(92px, 1fr));
   gap: 9px;
   margin-bottom: 12px;
+  overflow-x: auto;
 }
 
 .species-tile,
@@ -1211,19 +1250,21 @@ html, body {
 
 /* ---------- Responsive Breakpoints ---------- */
 @media (max-width: 1120px) {
-  .chat-layout {
+  .chat-context-strip {
     grid-template-columns: 1fr;
   }
   .chat-box {
     height: auto;
-    min-height: 480px;
-    max-height: 68vh;
+    min-height: 440px;
+    max-height: 66vh;
+  }
+  .species-grid {
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
   }
 }
 
 @media (max-width: 860px) {
   .app-shell {
-    grid-template-columns: 1fr;
     padding: 10px 10px 84px;
   }
   .sidebar {
@@ -1253,7 +1294,7 @@ html, body {
     padding: 7px 8px;
     font-size: 0.68rem;
   }
-  .grid-2, .grid-3 {
+  .grid-2, .grid-3, .memory-grid {
     grid-template-columns: 1fr;
   }
   .mobile-pet-select {

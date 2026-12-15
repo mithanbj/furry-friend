@@ -244,19 +244,14 @@
     if (pet) {
       const br = getBreedObj(pet.species, pet.breed);
       ctxCard.innerHTML = `
-        <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
-          ${PetIcons.render(pet.species, pet.breed, 40)}
-          <div>
-            <strong>${escapeHtml(pet.name)}</strong><br/>
-            <span style="font-size:0.75rem; color:var(--ink-muted);">${escapeHtml(br.name)} • ${pet.weight_kg} kg</span>
-          </div>
+        <div class="memory-grid">
+          <div class="kv-row"><span class="kv-key">Allergies</span><span class="kv-val">${escapeHtml(pet.allergies || 'None')}</span></div>
+          <div class="kv-row"><span class="kv-key">Conditions</span><span class="kv-val">${escapeHtml(pet.conditions || 'None')}</span></div>
+          <div class="kv-row"><span class="kv-key">Meds</span><span class="kv-val">${escapeHtml(pet.medications || 'None')}</span></div>
+          <div class="kv-row"><span class="kv-key">Diet</span><span class="kv-val">${escapeHtml(pet.food || 'Not logged')}</span></div>
         </div>
-        <div class="kv-row"><span class="kv-key">Allergies</span><span class="kv-val">${escapeHtml(pet.allergies || 'None')}</span></div>
-        <div class="kv-row"><span class="kv-key">Conditions</span><span class="kv-val">${escapeHtml(pet.conditions || 'None')}</span></div>
-        <div class="kv-row"><span class="kv-key">Medications</span><span class="kv-val">${escapeHtml(pet.medications || 'None')}</span></div>
-        <div class="kv-row"><span class="kv-key">Diet</span><span class="kv-val">${escapeHtml(pet.food || 'Not logged')}</span></div>
-        <div style="margin-top:8px; font-size:0.75rem; color:var(--ink-muted);">
-          Active context: ${bucket.habits.length} habit logs • ${bucket.records.length} records • ${bucket.messages.length} turns
+        <div style="margin-top:5px; font-size:0.72rem; color:var(--ink-muted);">
+          ${escapeHtml(br.name)} • ${pet.weight_kg} kg • Context: ${bucket.habits.length} habits • ${bucket.records.length} records • ${bucket.messages.length} msgs
         </div>
       `;
     }
