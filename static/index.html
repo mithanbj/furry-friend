@@ -89,13 +89,10 @@
         </div>
       </header>
 
-      <!-- Clear Medical Disclaimer Strip -->
+      <!-- Compact Medical Disclaimer Strip -->
       <div class="disclaimer-strip">
-        <span>
-          🛡️ <strong>Medical Disclaimer:</strong> Furry Friend provides general veterinary education &amp; triage guidance only and <strong>cannot diagnose or prescribe</strong>.
-        </span>
+        <span>🛡️ General vet education only — cannot diagnose or prescribe.</span>
         <span style="display:flex; gap:8px; align-items:center;">
-          <span class="tag tag-mint">Vet-Reviewed Knowledge Base</span>
           <select class="glass-select mobile-pet-select" id="mobilePetSelect" aria-label="Switch active pet"></select>
         </span>
       </div>
@@ -118,54 +115,36 @@
       <!-- ===================== TAB 1: AI CARE CHAT & TRIAGE ===================== -->
       <section class="tab-view active" id="tab-chat">
         <div class="chat-layout">
-          <!-- Horizontal Top Context Strip -->
-          <div class="chat-context-strip">
-            <div class="glass-panel section-card" style="padding:12px 14px;">
-              <div class="section-header" style="margin-bottom:6px; padding-bottom:6px;">
-                <h3 class="section-title" style="font-size:0.94rem;">Personalized Memory</h3>
-                <span class="tag tag-mint" id="memoryStateTag">Active</span>
-              </div>
-              <div id="chatPetContextCard"></div>
+          <!-- Sleek Single-Row Context & Quick Tools Bar -->
+          <div class="chat-context-strip glass-panel">
+            <div class="chat-ctx-left">
+              <span class="tag tag-mint" id="memoryStateTag">Memory Active</span>
+              <div id="chatPetContextCard" class="context-chip-row"></div>
             </div>
-
-            <div class="glass-panel section-card" style="padding:12px 14px;">
-              <div class="section-header" style="margin-bottom:8px; padding-bottom:6px;">
-                <h3 class="section-title" style="font-size:0.94rem;">Quick Care Tools</h3>
-              </div>
-              <div class="quick-tools-row">
-                <button class="btn-glass btn-sm" id="btnOpenTriageSide">🩺 Symptom Triage</button>
-                <button class="btn-glass btn-sm" id="btnOpenHandoffSide">📋 Hand Off to Vet</button>
-                <button class="btn-glass btn-sm" id="btnGotoHabitsSide">📝 Log Habit / Stool</button>
-              </div>
-            </div>
-
-            <div class="glass-panel section-card" style="padding:12px 14px;">
-              <div class="section-header" style="margin-bottom:6px; padding-bottom:6px;">
-                <h3 class="section-title" style="font-size:0.94rem;">Red-Flag Safety Watch</h3>
-              </div>
-              <p style="margin:0; font-size:0.76rem; color:var(--ink-muted); line-height:1.42;">
-                Auto-escalates: <strong>breathing trouble, seizures, bleeding, poisoning, bloat, urinary block, rabbit GI stasis, or bird tail-bobbing</strong>.
-              </p>
+            <div class="quick-tools-row">
+              <button class="btn-glass btn-sm" id="btnOpenTriageSide">🩺 Triage</button>
+              <button class="btn-glass btn-sm" id="btnOpenHandoffSide">👩‍⚕️ Vet Handoff</button>
+              <button class="btn-glass btn-sm" id="btnGotoHabitsSide">📝 Log Habit</button>
+              <span class="tag tag-rose" title="Auto-escalates breathing trouble, seizures, bleeding, poisoning, bloat, urinary block, rabbit GI stasis, or bird tail-bobbing.">🚨 Auto-ER</span>
             </div>
           </div>
 
           <div class="chat-box glass-panel">
             <div class="chat-box-header">
               <div style="display:flex; align-items:center; gap:8px;">
-                <strong style="font-size:0.94rem;">💬 Personalized Care Consultation</strong>
-                <span class="tag">Source-Cited</span>
-                <span class="tag tag-mint" id="webGroundedBadge">🌐 Web Grounded</span>
+                <strong style="font-size:0.95rem;">💬 AI Care Chat</strong>
+                <span class="tag tag-mint" id="webGroundedBadge">🤖 Active AI</span>
               </div>
-              <span style="font-size:0.75rem; color:var(--ink-muted);">Supports text, drag/drop/paste photos &amp; symptom triage</span>
+              <span style="font-size:0.74rem; color:var(--ink-muted);">📸 Drop or paste a photo anytime</span>
             </div>
 
             <div class="chat-messages" id="chatMessages"></div>
 
             <div class="chat-quick-prompts" id="quickPrompts">
-              <button class="quick-chip" data-prompt="My pet hasn't eaten breakfast today and seems sleepy. What should I check?">🍽️ Appetite dip</button>
-              <button class="quick-chip" data-prompt="What is the right daily food portion and safe treats for my pet?">🥣 Portion &amp; diet</button>
-              <button class="quick-chip" data-prompt="My pet is scratching their ears and shaking their head.">👂 Ear scratching</button>
-              <button class="quick-chip" data-prompt="How should I care for my pet for 48 hours after vaccinations?">💉 Post-vaccine care</button>
+              <button class="quick-chip" data-prompt="My pet hasn't eaten breakfast today and seems sleepy. What should I check?">🍽️ Not eating</button>
+              <button class="quick-chip" data-prompt="What is the right daily food portion and safe treats for my pet?">🥣 Diet &amp; portion</button>
+              <button class="quick-chip" data-prompt="My pet is scratching their ears and shaking their head.">👂 Ear itch</button>
+              <button class="quick-chip" data-prompt="How should I care for my pet for 48 hours after vaccinations?">💉 Post-vaccine</button>
               <button class="quick-chip" data-prompt="Is sudden biting or hiding a sign of pain or normal behavior?">🐾 Pain vs behavior</button>
             </div>
 
@@ -207,8 +186,8 @@
       <!-- ===================== TAB 2: PET PROFILES & ALL BREED ICONS ===================== -->
       <section class="tab-view" id="tab-profiles">
         <div class="subtab-bar" id="profilesSubtabs">
-          <button class="subtab-btn active" data-subtab="p-manage">🐾 My Pets &amp; Profile Editor</button>
-          <button class="subtab-btn" data-subtab="p-gallery">🎨 All Species &amp; Breed Icons (7 Species • 60 Breeds)</button>
+          <button class="subtab-btn active" data-subtab="p-manage">🐾 My Pets</button>
+          <button class="subtab-btn" data-subtab="p-gallery">🎨 All Breeds (7 Species • 60)</button>
         </div>
 
         <!-- Subtab 1: Compact Horizontal Pets Strip + Full-Width 3-Step Profile Editor -->
@@ -330,10 +309,10 @@
       <!-- ===================== TAB 3: HEALTH & WELLNESS ===================== -->
       <section class="tab-view" id="tab-wellness">
         <div class="subtab-bar" id="wellnessSubtabs">
-          <button class="subtab-btn active" data-subtab="w-vaccines">💉 Vaccines &amp; Med Reminders</button>
-          <button class="subtab-btn" data-subtab="w-records">📁 Digital Records &amp; Weight</button>
-          <button class="subtab-btn" data-subtab="w-nutrition">🥗 Nutrition &amp; Post-Visit Care</button>
-          <button class="subtab-btn" data-subtab="w-habits">📊 Symptom &amp; Habit Timeline</button>
+          <button class="subtab-btn active" data-subtab="w-vaccines">💉 Vaccines &amp; Meds</button>
+          <button class="subtab-btn" data-subtab="w-records">📁 Records &amp; Weight</button>
+          <button class="subtab-btn" data-subtab="w-nutrition">🥗 Nutrition &amp; Recovery</button>
+          <button class="subtab-btn" data-subtab="w-habits">📊 Habit Timeline</button>
         </div>
 
         <!-- Subtab: Vaccines & Med Reminders -->

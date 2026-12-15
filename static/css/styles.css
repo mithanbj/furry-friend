@@ -629,31 +629,45 @@ html, body {
 }
 
 .chat-context-strip {
-  display: grid;
-  grid-template-columns: 1.45fr 1.15fr 0.85fr;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
-  align-items: stretch;
+  padding: 9px 14px;
+}
+
+.chat-ctx-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.context-chip-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .quick-tools-row {
   display: flex;
   flex-direction: row;
+  align-items: center;
   flex-wrap: wrap;
   gap: 7px;
-}
-
-.memory-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 12px;
 }
 
 .chat-box {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 320px);
-  min-height: 410px;
-  padding: 12px 14px;
+  height: calc(100vh - 210px);
+  min-height: 465px;
+  padding: 12px 16px;
 }
 
 .chat-box.drag-over {
@@ -1321,12 +1335,12 @@ html, body {
 /* ---------- Responsive Breakpoints ---------- */
 @media (max-width: 1120px) {
   .chat-context-strip {
-    grid-template-columns: 1fr;
+    padding: 9px 12px;
   }
   .chat-box {
     height: auto;
-    min-height: 440px;
-    max-height: 66vh;
+    min-height: 460px;
+    max-height: 70vh;
   }
   .species-grid,
   .species-grid-compact {

@@ -222,8 +222,8 @@
   function renderLlmStatus() {
     const prov = state.settings.llm_provider || 'internet_ai';
     const labels = {
-      internet_ai: 'LLM: Active Internet AI',
-      builtin: 'LLM: Built-in Vet Engine',
+      internet_ai: 'LLM: Active AI',
+      builtin: 'LLM: Built-in Engine',
       gemini: `LLM: Gemini (${state.settings.llm_model || 'gemini-2.5-flash'})`,
       openai: `LLM: OpenAI (${state.settings.llm_model || 'gpt-4o-mini'})`,
       anthropic: `LLM: Claude (${state.settings.llm_model || 'claude-3-5-sonnet'})`,
@@ -239,8 +239,8 @@
     if (webChk) webChk.checked = webOn;
     const webBadge = $('#webGroundedBadge');
     if (webBadge) {
-      webBadge.textContent = webOn ? '🌐 Web Grounded' : 'Offline KB Only';
-      webBadge.className = `tag ${webOn ? 'tag-mint' : 'tag-amber'}`;
+      webBadge.textContent = prov === 'builtin' ? '📘 Offline Engine' : '🤖 Active AI';
+      webBadge.className = `tag ${prov === 'builtin' ? 'tag-amber' : 'tag-mint'}`;
     }
     $('#llmKeyHint').textContent = state.settings.llm_api_key_masked
       ? `Saved key: ${state.settings.llm_api_key_masked} (leave blank to keep)`
@@ -262,26 +262,21 @@
     const ctxCard = $('#chatPetContextCard');
     const personalizeOn = state.settings.privacy_personalization !== 'false';
 
-    $('#memoryStateTag').textContent = personalizeOn ? 'Personalized Active' : 'Privacy Paused';
+    $('#memoryStateTag').textContent = personalizeOn ? 'Personalized' : 'Paused';
     $('#memoryStateTag').className = `tag ${personalizeOn ? 'tag-mint' : 'tag-amber'}`;
 
     if (pet) {
-      const br = getBreedObj(pet.species, pet.breed);
-      ctxCard.innerHTML = `
-        <div class="memory-grid">
-          <div class="kv-row"><span class="kv-key">Allergies</span><span class="kv-val">${escapeHtml(pet.allergies || 'None')}</span></div>
-          <div class="kv-row"><span class="kv-key">Conditions</span><span class="kv-val">${escapeHtml(pet.conditions || 'None')}</span></div>
-          <div class="kv-row"><span class="kv-key">Meds</span><span class="kv-val">${escapeHtml(pet.medications || 'None')}</span></div>
-          <div class="kv-row"><span class="kv-key">Diet</span><span class="kv-val">${escapeHtml(pet.food || 'Not logged')}</span></div>
-        </div>
-        <div style="margin-top:5px; font-size:0.72rem; color:var(--ink-muted);">
-          ${escapeHtml(br.name)} • ${pet.weight_kg} kg • Context: ${bucket.habits.length} habits • ${bucket.records.length} records • ${bucket.messages.length} msgs
-        </div>
-      `;
+      const chips = [];
+      if (pet.allergies) chips.push(`<span class="tag tag-rose" title="Allergies">Allergy: ${escapeHtml(pet.allergies)}</span>`);
+      if (pet.conditions) chips.push(`<span class="tag tag-amber" title="Conditions">${escapeHtml(pet.conditions)}</span>`);
+      if (pet.medications) chips.push(`<span class="tag" title="Active Medications">Meds: ${escapeHtml(pet.medications)}</span>`);
+      if (pet.food) chips.push(`<span class="tag" title="Diet">${escapeHtml(pet.food)}</span>`);
+      if (!chips.length) chips.push(`<span class="tag tag-mint">Healthy baseline</span>`);
+      ctxCard.innerHTML = chips.join('');
     }
 
     if (!bucket.messages.length) {
-      box.innerHTML = `<div style="text-align:center; padding:32px; color:var(--ink-muted);">Start a personalized conversation for ${escapeHtml(pet?.name || 'your pet')} below.</div>`;
+      box.innerHTML = `<div style="text-align:center; padding:36px; color:var(--ink-muted);">Ask anything about ${escapeHtml(pet?.name || 'your pet')} below, or drop a photo for a quick check.</div>`;
       return;
     }
 
@@ -290,15 +285,9 @@
       const urgencyHtml = !isUser && m.urgency
         ? `<span class="urgency-pill urgency-${escapeHtml(m.urgency)}">${m.urgency === 'Now' ? '🚨' : m.urgency === 'Soon' ? '⏱️' : '👁️'} ${escapeHtml(m.urgency)}</span>`
         : '';
-      const sourcesHtml = !isUser && Array.isArray(m.sources)
-        ? m.sources.map((s) => {
-            const isWeb = s.source_type === 'Live Web Source' || s.source_type === 'Peer-Reviewed Literature';
-            const icon = isWeb ? '🌐' : '📚';
-            const label = `${icon} ${escapeHtml(s.source_type)}: ${escapeHtml(s.source_title)}`;
-            return s.url
-              ? `<a class="source-badge" href="${escapeHtml(s.url)}" target="_blank" rel="noopener" style="text-decoration:none;" title="Open ${escapeHtml(s.source_title)}">${label} ↗</a>`
-              : `<span class="source-badge" title="${escapeHtml(s.source_title)}">${label}</span>`;
-          }).join('')
+      const srcList = !isUser && Array.isArray(m.sources) ? m.sources : [];
+      const sourcesHtml = srcList.length
+        ? `<span class="source-badge" title="${escapeHtml(srcList.map((s) => `${s.source_type}: ${s.source_title}`).join('\n'))}">📚 ${srcList.length} Vet ${srcList.length === 1 ? 'Guide' : 'Guides'}</span>`
         : '';
       const imgHtml = m.image_preview
         ? `<div style="margin-bottom:8px;"><img src="${m.image_preview}" alt="Uploaded check" style="max-width:210px; border-radius:12px; border:1px solid rgba(255,255,255,0.8);" /><div style="font-size:0.72rem; opacity:0.85;">Area: ${escapeHtml(m.body_area || 'general')}</div></div>`

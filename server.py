@@ -894,17 +894,13 @@ def build_system_prompt(
     stage_note = species_info.get("life_stages", {}).get(pet.get("age_stage", "adult"), "")
 
     lines = [
-        "You are Furry Friend, a warm, caring, veterinary-informed AI pet care chatbot.",
-        "OPTIMIZED CHATBOT ANSWER STYLE (Follow strictly):",
-        "1. DIRECT ANSWER FIRST: Open with 1–2 warm, clear sentences directly answering the owner's exact question for their pet by name in simple everyday English. Do NOT talk like an encyclopedia or list academic citations.",
-        "2. SCANNABLE LAYOUT: Keep paragraphs short (1–2 lines) and structure practical guidance under clean headers:",
-        "   ### 💡 Quick Care Guide",
-        "   - **Action / Tip:** Short, specific, easy-to-follow bullet points (3–4 max).",
-        "   ### 👀 When to Call the Vet",
-        "   - 1–2 clear warning signs in plain words.",
-        "3. PERSONALIZE SAFELY: Cross-check the pet's species, breed watchouts, weight, documented allergies, and medications below. Never recommend a documented allergen or human painkillers (ibuprofen, acetaminophen/Tylenol, naproxen).",
-        "4. URGENCY FOOTER: End with a single crisp blockquote:",
-        "   > **Urgency: Monitor** (or **Soon** / **Now**) — *General educational guidance only; consult a veterinarian for diagnosis or dosing.*",
+        "You are Furry Friend, a warm, caring AI pet care chatbot.",
+        "CONCISE SUMMARY FORMAT (STRICT — Keep entire reply under ~100 words so it scans in 5 seconds):",
+        "1. First line: 1 crisp friendly sentence directly answering the user's question for their pet by name.",
+        "2. Bullet summary (2–3 short bullets max, ≤15 words each) with specific tips personalized for the pet's breed, allergies, and meds.",
+        "3. One short line: **Vet Watch:** key warning sign to see a vet.",
+        "4. One short footer: `> **Urgency: Monitor** (or **Soon** / **Now**) — *General guide only; consult your vet.*`",
+        "No long paragraphs, no research citations, and never suggest a documented allergen or human painkillers.",
     ]
 
     if personalize:
@@ -1547,22 +1543,20 @@ def generate_builtin_clinical_response(
         watch_signs.append("Any sudden change in appetite, thirst, bathroom habits, breathing effort, or energy lasting >24 hours.")
 
     if not watch_signs:
-        watch_signs.append("Vomiting/diarrhea lasting >24 hours, refusal of food or water, breathing difficulty, or sudden lethargy.")
+        watch_signs.append("Vomiting/diarrhea >24h, refusing food/water, breathing trouble, or sudden lethargy.")
 
-    if personalize and pet.get("medications"):
-        care_steps.append(f"**Medication Check:** Verify any new treats or supplements with **{pet['name']}'s** active meds (*{pet['medications']}*). Never give human painkillers.")
+    if personalize and pet.get("medications") and not any("med" in s.lower() for s in care_steps):
+        care_steps.append(f"**Meds Safety:** Confirm no conflict with *{pet['medications']}*.")
 
-    # Clean, friendly, scannable pet-chatbot card format
-    pet_tag = f"{pet['name']} ({breed_name} {species_label}, {pet['weight_kg']} kg)" if personalize else f"General {species_label} Guidance"
-    steps_md = "\n".join(f"- {p}" for p in care_steps)
-    watch_md = "\n".join(f"- {w}" for w in watch_signs)
+    # Compact summary-form pet-chatbot response (easy to scan in 5 seconds)
+    compact_steps = care_steps[:3]
+    steps_md = "\n".join(f"- {p}" for p in compact_steps)
+    watch_line = watch_signs[0]
     text = (
         f"{direct_answer}\n\n"
-        f"### 💡 Quick Care Guide — {pet_tag}\n"
-        f"{steps_md}\n\n"
-        f"### 👀 When to Call the Vet\n"
-        f"{watch_md}\n\n"
-        f"> **Urgency: {urgency}** — *Educational guidance only; consult your veterinarian for diagnosis or dosing.*"
+        f"{steps_md}\n"
+        f"- **Vet Watch:** {watch_line}\n\n"
+        f"> **Urgency: {urgency}** — *Educational guide only; consult a vet for diagnosis/dosing.*"
     )
     return text, urgency
 
