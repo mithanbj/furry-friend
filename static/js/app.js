@@ -336,7 +336,7 @@
       return;
     }
 
-    box.innerHTML = bucket.messages.map((m) => {
+    box.innerHTML = bucket.messages.map((m, idx) => {
       const isUser = m.role === 'user';
       const urgencyHtml = !isUser && m.urgency
         ? `<span class="urgency-pill urgency-${escapeHtml(m.urgency)}">${m.urgency === 'Now' ? '🚨' : m.urgency === 'Soon' ? '⏱️' : '👁️'} ${escapeHtml(m.urgency)}</span>`
@@ -344,6 +344,9 @@
       const srcList = !isUser && Array.isArray(m.sources) ? m.sources : [];
       const sourcesHtml = srcList.length
         ? `<span class="source-badge" title="${escapeHtml(srcList.map((s) => `${s.source_type}: ${s.source_title}`).join('\n'))}">📚 ${srcList.length} Vet ${srcList.length === 1 ? 'Guide' : 'Guides'}</span>`
+        : '';
+      const speakHtml = !isUser && ('speechSynthesis' in window)
+        ? `<button type="button" class="source-badge speak-btn" data-speak-idx="${idx}" title="Read answer aloud">🔊 Listen</button>`
         : '';
       const imgHtml = m.image_preview
         ? `<div style="margin-bottom:8px;"><img src="${m.image_preview}" alt="Uploaded check" style="max-width:210px; border-radius:12px; border:1px solid rgba(255,255,255,0.8);" /><div style="font-size:0.72rem; opacity:0.85;">Area: ${escapeHtml(m.body_area || 'general')}</div></div>`
@@ -355,11 +358,31 @@
           <div class="msg-bubble">
             ${imgHtml}
             ${isUser ? `<p>${escapeHtml(m.content)}</p>` : formatMarkdown(m.content)}
-            ${(urgencyHtml || sourcesHtml) ? `<div class="msg-meta">${urgencyHtml}${sourcesHtml}</div>` : ''}
+            ${(urgencyHtml || sourcesHtml || speakHtml) ? `<div class="msg-meta">${urgencyHtml}${sourcesHtml}${speakHtml}</div>` : ''}
           </div>
         </div>
       `;
     }).join('');
+    box.querySelectorAll('[data-speak-idx]').forEach((btn) => btn.addEventListener('click', () => {
+      const m = bucket.messages[Number(btn.dataset.speakIdx)];
+      if (!m || !('speechSynthesis' in window)) return;
+      if (btn.classList.contains('speaking')) {
+        window.speechSynthesis.cancel();
+        btn.classList.remove('speaking');
+        btn.textContent = '🔊 Listen';
+        return;
+      }
+      window.speechSynthesis.cancel();
+      box.querySelectorAll('.speak-btn').forEach((b) => { b.classList.remove('speaking'); b.textContent = '🔊 Listen'; });
+      const clean = (m.content || '').replace(/[#>*_`]/g, ' ').replace(/\s+/g, ' ').trim();
+      const utt = new SpeechSynthesisUtterance(clean);
+      utt.rate = 1.02;
+      utt.onend = () => { btn.classList.remove('speaking'); btn.textContent = '🔊 Listen'; };
+      utt.onerror = () => { btn.classList.remove('speaking'); btn.textContent = '🔊 Listen'; };
+      btn.classList.add('speaking');
+      btn.textContent = '⏹ Stop';
+      window.speechSynthesis.speak(utt);
+    }));
     box.scrollTop = box.scrollHeight;
   }
 
@@ -571,6 +594,32 @@
       state.formBreed = brId;
       renderProfilesTab();
     });
+    updateWeightSanityHint();
+  }
+
+  function updateWeightSanityHint() {
+    const hint = $('#petWeightHint');
+    if (!hint) return;
+    const raw = Number($('#petWeight')?.value || 0);
+    const unit = $('#petWeightUnit')?.value || 'kg';
+    const kg = unit === 'lbs' ? raw / 2.20462 : raw;
+    const bounds = {
+      rabbit: [0.7, 7.5], cat: [1.8, 10.5], bird: [0.012, 2.2],
+      small_mammal: [0.02, 2.8], fish: [0.001, 2.5], dog: [0.8, 95.0], reptile: [0.01, 35.0],
+    };
+    const b = bounds[state.formSpecies];
+    if (!b || !raw) {
+      hint.textContent = '';
+      return;
+    }
+    const [lo, hi] = b;
+    if (kg > hi * 1.15 || kg < lo * 0.4) {
+      hint.style.color = '#be123c';
+      hint.textContent = `⚠️ ${kg.toFixed(2)} kg is outside typical ${state.formSpecies} range (${lo}–${hi} kg). Check kg vs lbs.`;
+    } else {
+      hint.style.color = 'var(--ink-muted)';
+      hint.textContent = `≈ ${kg.toFixed(2)} kg (typical: ${lo}–${hi} kg)`;
+    }
   }
 
   function populatePetForm(pet) {
@@ -582,6 +631,7 @@
     $('#petName').value = pet?.name || '';
     $('#petAge').value = pet?.age_years ?? 2.0;
     $('#petStage').value = pet?.age_stage || 'adult';
+    if ($('#petWeightUnit')) $('#petWeightUnit').value = 'kg';
     $('#petWeight').value = pet?.weight_kg ?? 10.0;
     $('#petActivity').value = pet?.activity_level || 'Moderate';
     $('#petAllergies').value = pet?.allergies || '';
@@ -672,6 +722,44 @@
       await api(`/api/records/${b.dataset.recDel}`, { method: 'DELETE' });
       await loadBootstrap();
     }));
+
+    // 3b. Visual Photo & Healing Gallery (aggregates chat visual checks + image health records)
+    const galBox = $('#photoGalleryBox');
+    if (galBox) {
+      const photos = [];
+      bucket.messages.forEach((m) => {
+        if (m.image_preview && m.image_preview.startsWith('data:image')) {
+          photos.push({
+            src: m.image_preview,
+            label: m.body_area ? `Check: ${m.body_area}` : 'Photo Check',
+            caption: (m.content || '').slice(0, 60),
+            date: (m.created_at || 'Chat').slice(0, 10),
+          });
+        }
+      });
+      bucket.records.forEach((rec) => {
+        if (rec.attachment_data && rec.attachment_data.startsWith('data:image')) {
+          photos.push({
+            src: rec.attachment_data,
+            label: rec.record_type || 'Record',
+            caption: rec.title || 'Health attachment',
+            date: rec.record_date || '',
+          });
+        }
+      });
+      galBox.innerHTML = photos.length
+        ? photos.map((ph) => `
+            <div class="photo-gallery-card">
+              <img src="${ph.src}" alt="${escapeHtml(ph.label)}" class="photo-gallery-thumb" />
+              <div style="margin-top:6px;">
+                <span class="tag tag-mint">${escapeHtml(ph.label)}</span>
+                <div style="font-size:0.78rem; font-weight:600; margin-top:4px;">${escapeHtml(ph.caption)}</div>
+                <div style="font-size:0.71rem; color:var(--ink-muted);">${escapeHtml(ph.date)}</div>
+              </div>
+            </div>
+          `).join('')
+        : `<div style="font-size:0.83rem; color:var(--ink-muted);">No photos saved yet. Upload a skin, ear, eye, or paw photo in AI Chat or attach an image above to track healing visually.</div>`;
+    }
 
     // 4. Nutrition & Post-Visit Care
     try {
@@ -1014,6 +1102,81 @@
     $('#chatPhotoInput').addEventListener('change', (e) => handlePhotoSelect(e.target.files[0]));
     $('#btnRemovePhoto').addEventListener('click', clearPendingPhoto);
 
+    // Voice Speech-to-Text Input (Web Speech API, degrades cleanly if browser lacks SpeechRecognition)
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const voiceBtn = $('#btnVoiceInput');
+    if (voiceBtn) {
+      if (!SpeechRec) {
+        voiceBtn.title = 'Voice input requires Chrome/Edge microphone support';
+      }
+      let activeRec = null;
+      voiceBtn.addEventListener('click', () => {
+        if (!SpeechRec) {
+          showToast('Voice dictation is supported in Chrome or Edge browsers.');
+          return;
+        }
+        if (activeRec) {
+          activeRec.stop();
+          activeRec = null;
+          voiceBtn.classList.remove('recording');
+          return;
+        }
+        try {
+          const rec = new SpeechRec();
+          activeRec = rec;
+          rec.lang = 'en-US';
+          rec.interimResults = false;
+          voiceBtn.classList.add('recording');
+          rec.onresult = (ev) => {
+            const spoken = ev.results?.[0]?.[0]?.transcript || '';
+            if (spoken) {
+              const inp = $('#chatInput');
+              inp.value = inp.value ? `${inp.value.trim()} ${spoken}` : spoken;
+              inp.dispatchEvent(new Event('input'));
+              showToast('Voice captured');
+            }
+          };
+          rec.onend = () => {
+            activeRec = null;
+            voiceBtn.classList.remove('recording');
+          };
+          rec.onerror = () => {
+            activeRec = null;
+            voiceBtn.classList.remove('recording');
+            showToast('Could not capture voice — check microphone permission');
+          };
+          rec.start();
+        } catch (_) {
+          voiceBtn.classList.remove('recording');
+        }
+      });
+    }
+
+    // One-Click Free LLM Presets
+    $$('[data-llm-preset]').forEach((btn) => btn.addEventListener('click', () => {
+      const p = btn.dataset.llmPreset;
+      const noteEl = $('#llmPresetNote');
+      if (p === 'internet_ai') {
+        $('#llmProvider').value = 'internet_ai';
+        $('#llmModel').value = 'gemini-2.5-flash';
+        if (noteEl) { noteEl.style.display = 'block'; noteEl.textContent = 'Auto Free AI works without a key (uses any saved env keys or free public AI + clinical engine).'; }
+      } else if (p === 'gemini') {
+        $('#llmProvider').value = 'gemini';
+        $('#llmModel').value = 'gemini-2.5-flash';
+        if (noteEl) { noteEl.style.display = 'block'; noteEl.textContent = 'Get a free Google Gemini API key (no credit card) at aistudio.google.com/apikey and paste it below for unlimited vision & chat.'; }
+      } else if (p === 'groq') {
+        $('#llmProvider').value = 'openai_compatible';
+        $('#llmModel').value = 'llama-3.3-70b-versatile';
+        $('#llmOllamaUrl').value = 'https://api.groq.com/openai/v1/chat/completions';
+        if (noteEl) { noteEl.style.display = 'block'; noteEl.textContent = 'Get a free ultra-fast Groq key at console.groq.com/keys and paste it below.'; }
+      } else if (p === 'ollama') {
+        $('#llmProvider').value = 'ollama';
+        $('#llmModel').value = 'llama3.2';
+        $('#llmOllamaUrl').value = 'http://localhost:11434/api/chat';
+        if (noteEl) { noteEl.style.display = 'block'; noteEl.textContent = 'Runs locally on your computer with zero cloud calls (requires Ollama running locally).'; }
+      }
+    }));
+
     // Structured Triage Form
     $('#triageForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1044,17 +1207,31 @@
       }
     });
 
-    // Pet Profile Save Form
+    // Pet Profile Save Form (with kg / lbs conversion & validation)
+    $('#petWeight')?.addEventListener('input', updateWeightSanityHint);
+    $('#petWeightUnit')?.addEventListener('change', (e) => {
+      const inp = $('#petWeight');
+      const v = Number(inp?.value || 0);
+      if (v > 0) {
+        inp.value = e.target.value === 'lbs'
+          ? (v * 2.20462).toFixed(2)
+          : (v / 2.20462).toFixed(3).replace(/\.?0+$/, '');
+      }
+      updateWeightSanityHint();
+    });
     $('#petProfileForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const pid = $('#petIdInput').value;
+      const rawWeight = Number($('#petWeight').value || 1);
+      const unit = $('#petWeightUnit')?.value || 'kg';
+      const weightKg = unit === 'lbs' ? Number((rawWeight / 2.20462).toFixed(3)) : rawWeight;
       const payload = {
         name: $('#petName').value.trim(),
         species: state.formSpecies,
         breed: state.formBreed,
         age_years: Number($('#petAge').value || 1),
         age_stage: $('#petStage').value,
-        weight_kg: Number($('#petWeight').value || 1),
+        weight_kg: weightKg,
         activity_level: $('#petActivity').value,
         allergies: $('#petAllergies').value.trim(),
         conditions: $('#petConditions').value.trim(),

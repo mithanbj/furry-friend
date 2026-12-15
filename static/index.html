@@ -178,6 +178,7 @@
                   <input type="file" id="chatPhotoInput" accept="image/*" capture="environment" hidden />
                 </label>
                 <button class="btn-soft btn-sm" id="btnOpenTriage" type="button" title="Run 6-question structured symptom triage">🩺 Triage</button>
+                <button class="btn-glass btn-sm" id="btnVoiceInput" type="button" title="Voice input (speak your pet's question)">🎙️</button>
                 <textarea class="composer-input" id="chatInput" rows="1" placeholder="Ask about symptoms, diet, meds, or upload a photo..."></textarea>
                 <button class="btn-primary" id="btnSendChat" type="button">Send</button>
               </div>
@@ -231,8 +232,15 @@
                       <input class="glass-input" id="petAge" type="number" step="0.1" min="0" value="2.0" />
                     </div>
                     <div class="field-group">
-                      <label class="field-label" for="petWeight">Weight (kg)</label>
-                      <input class="glass-input" id="petWeight" type="number" step="0.001" min="0.001" value="10" />
+                      <label class="field-label" for="petWeight">Weight</label>
+                      <div style="display:flex; gap:6px;">
+                        <input class="glass-input" id="petWeight" type="number" step="0.001" min="0.001" value="10" style="flex:1; min-width:0;" />
+                        <select class="glass-select" id="petWeightUnit" style="width:72px; padding:6px 8px;" aria-label="Weight unit">
+                          <option value="kg" selected>kg</option>
+                          <option value="lbs">lbs</option>
+                        </select>
+                      </div>
+                      <small id="petWeightHint" style="display:block; font-size:0.71rem; color:var(--ink-muted); margin-top:3px;"></small>
                     </div>
                   </div>
                   <div class="grid-2">
@@ -441,6 +449,14 @@
               </div>
               <div id="recordsList" class="timeline-list scroll-area" style="max-height:420px;"></div>
             </div>
+          </div>
+
+          <div class="glass-panel section-card" style="margin-top:12px;">
+            <div class="section-header">
+              <h3 class="section-title">📸 Photo &amp; Healing Timeline</h3>
+              <span class="tag tag-mint">Visual Tracker</span>
+            </div>
+            <div id="photoGalleryBox" class="photo-gallery-grid"></div>
           </div>
         </div>
 
@@ -770,8 +786,15 @@
         <button class="btn-glass btn-sm" data-close="llmModal">✕</button>
       </div>
       <p style="font-size:0.84rem; color:var(--ink-secondary); margin-top:0;">
-        Choose an active AI model to power warm, accurate, easy-to-read pet care answers and photo analysis. <strong>Active Internet AI (Auto / Free)</strong> works out-of-the-box with no setup required, or paste a free <strong>Gemini</strong> / <strong>Groq</strong> key below for unlimited high-speed replies and photo vision.
+        Pick a one-click preset or paste a free-tier <strong>Gemini</strong> / <strong>Groq</strong> key below for unlimited high-speed answers and photo vision.
       </p>
+      <div class="llm-presets-row" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+        <button type="button" class="quick-chip" data-llm-preset="internet_ai">🤖 Auto Free AI</button>
+        <button type="button" class="quick-chip" data-llm-preset="gemini">✨ Gemini 2.5 Free (Vision + Search)</button>
+        <button type="button" class="quick-chip" data-llm-preset="groq">⚡ Groq Llama 3.3 Free (Ultra-Fast)</button>
+        <button type="button" class="quick-chip" data-llm-preset="ollama">🏠 Local Ollama</button>
+      </div>
+      <div id="llmPresetNote" style="font-size:0.75rem; color:#0369a1; margin-bottom:10px; display:none;"></div>
       <form id="llmSettingsForm">
         <div class="grid-2">
           <div class="field-group">

@@ -892,6 +892,24 @@ def evaluate_profile_advisories(ctx: dict, personalize: bool = True) -> dict:
     medications = (pet.get("medications") or "").strip()
 
     diet_alert = ""
+    weight_val = float(pet.get("weight_kg") or 0)
+    weight_bounds = {
+        "rabbit": (0.7, 7.5),
+        "cat": (1.8, 10.5),
+        "bird": (0.012, 2.2),
+        "small_mammal": (0.02, 2.8),
+        "fish": (0.001, 2.5),
+        "dog": (0.8, 95.0),
+        "reptile": (0.01, 35.0),
+    }
+    weight_alert = ""
+    if personalize and weight_val > 0 and species in weight_bounds:
+        lo, hi = weight_bounds[species]
+        if weight_val > hi * 1.15 or (weight_val < lo * 0.5 and pet.get("age_stage") == "adult"):
+            weight_alert = (
+                f"**Weight Check:** {pet['name']} is logged at **{weight_val} kg** (typical {species_label} range is {lo}–{hi} kg)—double-check kg vs lbs in Pet Profile."
+            )
+
     if personalize and food_l:
         is_herbivore = species == "rabbit" or pet.get("breed") in ("guinea_pig", "chinchilla")
         if is_herbivore and any(bad in food_l for bad in ("dog", "cat", "meat", "chicken", "beef", "kibble", "fish")):
@@ -926,6 +944,7 @@ def evaluate_profile_advisories(ctx: dict, personalize: bool = True) -> dict:
 
     return {
         "diet_alert": diet_alert,
+        "weight_alert": weight_alert,
         "allergies": allergies if personalize else "",
         "conditions": conditions if personalize else "",
         "medications": medications if personalize else "",
@@ -998,6 +1017,8 @@ def build_system_prompt(
         lines.append(f"- Diet / Food: {pet['food'] or 'Not specified'} | Activity: {pet['activity_level']} | Lifestyle: {pet['lifestyle']}")
         if advisories["diet_alert"]:
             lines.append(f"- CRITICAL DIET MISMATCH ALERT: {advisories['diet_alert']}")
+        if advisories["weight_alert"]:
+            lines.append(f"- WEIGHT SANITY NOTICE: {advisories['weight_alert']}")
         if breed_info.get("watchouts"):
             lines.append(f"- Breed Predispositions: {breed_info['watchouts']}")
         if stage_note:
@@ -1119,6 +1140,7 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
         env_oai = os.environ.get("OPENAI_API_KEY", "")
         env_ant = os.environ.get("ANTHROPIC_API_KEY", "")
         env_groq = os.environ.get("GROQ_API_KEY", "")
+        env_or = os.environ.get("OPENROUTER_API_KEY", "")
         if image_data_url:
             if env_gem:
                 provider, api_key = "gemini", env_gem
@@ -1129,16 +1151,17 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
             else:
                 return None, None
         else:
+            candidates = []
             if env_gem:
-                txt, err = call_external_llm({**settings, "llm_provider": "gemini", "llm_api_key": env_gem}, system_prompt, history, user_message, "")
-                if txt:
-                    return txt, None
-            elif env_oai:
-                txt, err = call_external_llm({**settings, "llm_provider": "openai", "llm_api_key": env_oai}, system_prompt, history, user_message, "")
-                if txt:
-                    return txt, None
-            elif env_groq:
-                txt, err = call_external_llm({**settings, "llm_provider": "openai_compatible", "llm_api_key": env_groq, "llm_model": "llama-3.3-70b-versatile", "ollama_url": "https://api.groq.com/openai/v1/chat/completions"}, system_prompt, history, user_message, "")
+                candidates.append({**settings, "llm_provider": "gemini", "llm_api_key": env_gem})
+            if env_groq:
+                candidates.append({**settings, "llm_provider": "openai_compatible", "llm_api_key": env_groq, "llm_model": "llama-3.3-70b-versatile", "ollama_url": "https://api.groq.com/openai/v1/chat/completions"})
+            if env_oai:
+                candidates.append({**settings, "llm_provider": "openai", "llm_api_key": env_oai})
+            if env_or:
+                candidates.append({**settings, "llm_provider": "openai_compatible", "llm_api_key": env_or, "llm_model": "meta-llama/llama-3.3-70b-instruct:free", "ollama_url": "https://openrouter.ai/api/v1/chat/completions"})
+            for cand in candidates:
+                txt, _ = call_external_llm(cand, system_prompt, history, user_message, "")
                 if txt:
                     return txt, None
 
@@ -1548,6 +1571,8 @@ def generate_builtin_clinical_response(
         direct_answer = f"**Optimal Daily Diet for {pet['name']} ({breed_name}, {pet['weight_kg']} kg):** {nut['summary']}"
         if advisories["diet_alert"]:
             care_steps.append(advisories["diet_alert"])
+        elif advisories["weight_alert"]:
+            care_steps.append(advisories["weight_alert"])
         elif personalize and pet.get("food"):
             care_steps.append(f"**Current Food:** Keep measuring *{pet['food']}* accurately to maintain a lean 4–5/9 body score.")
         care_steps.append(f"**Avoid:** {nut['avoid_toxins']}")
@@ -1577,6 +1602,8 @@ def generate_builtin_clinical_response(
         direct_answer = f"**Daily Diet Summary for {pet['name']}:** {nut['summary']}"
         if advisories["diet_alert"]:
             care_steps.append(advisories["diet_alert"])
+        elif advisories["weight_alert"]:
+            care_steps.append(advisories["weight_alert"])
         elif personalize and pet.get("food"):
             care_steps.append(f"**Current Diet:** Continue measured portions of *{pet['food']}* matched to {pet['activity_level']} activity.")
         care_steps.append(f"**Strictly Avoid:** {nut['avoid_toxins']}")
