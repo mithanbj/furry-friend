@@ -8,6 +8,7 @@ Structured Symptom Triage, Photo-Based Checks, Multi-Provider LLM Integration
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -20,10 +21,12 @@ import socket
 import sqlite3
 import struct
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from urllib.parse import urlparse
+import xml.etree.ElementTree as ET
 
 try:
     from PIL import Image, ImageFilter, ImageStat
@@ -47,6 +50,8 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 DB_PATH = os.path.join(BASE_DIR, "furry_friend.db")
 DB_LOCK = threading.Lock()
+_POLLINATIONS_LOCK = threading.Lock()
+_POLLINATIONS_NEXT_OK = 0.0
 
 
 def now_iso() -> str:
@@ -267,7 +272,7 @@ def init_db() -> None:
 
         # Seed default settings if empty
         defaults = {
-            "llm_provider": "builtin",
+            "llm_provider": "internet_ai",
             "llm_model": "gemini-2.5-flash",
             "llm_api_key": "",
             "ollama_url": "http://localhost:11434/api/chat",
@@ -279,6 +284,15 @@ def init_db() -> None:
         }
         for k, v in defaults.items():
             cur.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)", (k, v))
+
+        # One-time upgrade of older default 'builtin' installs (with no custom key) to active Internet AI + Research
+        migrated = cur.execute("SELECT value FROM app_settings WHERE key = 'internet_ai_migrated'").fetchone()
+        if not migrated:
+            prov_row = cur.execute("SELECT value FROM app_settings WHERE key = 'llm_provider'").fetchone()
+            key_row = cur.execute("SELECT value FROM app_settings WHERE key = 'llm_api_key'").fetchone()
+            if prov_row and prov_row[0] == "builtin" and (not key_row or not key_row[0]):
+                cur.execute("UPDATE app_settings SET value = 'internet_ai' WHERE key = 'llm_provider'")
+            cur.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('internet_ai_migrated', 'true')")
 
         # Seed two starter pets if database is fresh
         count = cur.execute("SELECT COUNT(*) FROM pets").fetchone()[0]
@@ -534,71 +548,333 @@ def get_pet_context(conn: sqlite3.Connection, pet_id: int) -> dict | None:
     }
 
 
-def search_web_context(query: str, species_label: str, breed_name: str = "") -> list[dict]:
-    """
-    Fetch live internet context from Wikipedia API and NCBI PubMed Veterinary Literature.
-    Timeout-guarded and resilient so offline/sandboxed environments degrade gracefully.
-    """
-    q_clean = re.sub(r"[^a-zA-Z0-9\s\-]", " ", (query or "")).strip()
-    if not q_clean:
-        return []
+_QUERY_STOPWORDS = {
+    "a", "about", "after", "all", "almost", "also", "am", "an", "and", "any", "are", "around",
+    "as", "at", "be", "because", "been", "before", "being", "but", "by", "can", "could",
+    "did", "do", "does", "doing", "done", "each", "for", "from", "get", "getting", "give",
+    "giving", "go", "going", "got", "had", "has", "have", "having", "he", "her", "here", "hers",
+    "him", "his", "how", "i", "if", "in", "into", "is", "it", "its", "just", "keep", "like",
+    "make", "many", "may", "me", "might", "more", "most", "much", "must", "my", "need", "no",
+    "not", "now", "of", "often", "on", "once", "one", "only", "or", "other", "our", "out",
+    "over", "own", "pet", "pets", "please", "really", "right", "safe", "said", "same", "see",
+    "she", "should", "so", "some", "sometimes", "still", "such", "take", "tell", "than", "that",
+    "the", "their", "them", "then", "there", "these", "they", "thing", "think", "this", "those",
+    "to", "too", "try", "use", "using", "very", "want", "was", "way", "we", "were", "what",
+    "when", "where", "which", "while", "who", "why", "will", "with", "would", "you", "your",
+}
 
+
+def _extract_topic_words(query: str, pet_name: str = "") -> list[str]:
+    """Return meaningful topic words from user question, stripping pet name and conversational filler."""
+    q_clean = re.sub(r"[^a-zA-Z0-9\s\-]", " ", (query or "")).lower()
+    pet_parts = set(re.findall(r"[a-z0-9]+", (pet_name or "").lower()))
+    tokens = []
+    seen = set()
+    for w in q_clean.split():
+        w_stripped = w.strip("-")
+        if not w_stripped or len(w_stripped) < 2:
+            continue
+        if w_stripped in _QUERY_STOPWORDS or w_stripped in pet_parts:
+            continue
+        if w_stripped not in seen:
+            seen.add(w_stripped)
+            tokens.append(w_stripped)
+    return tokens
+
+
+def _fetch_wikipedia_research(topic_terms: str, species_label: str, headers: dict) -> list[dict]:
+    """Search Wikipedia for animal/veterinary pages and fetch full plain-text sections on top hit."""
     results = []
-    headers = {"User-Agent": "FurryFriendPetCare/1.0 (https://github.com/mithanbj/furry-friend)"}
-
-    # 1. Wikipedia Live Extract API (encyclopedic species, breed, disease & food safety facts)
-    search_terms = f"{q_clean} {species_label}" if species_label.lower() not in q_clean.lower() else q_clean
+    if not topic_terms:
+        return results
+    species_word = (species_label or "").split("(")[0].strip()
+    search_q = f"{topic_terms} {species_word}" if species_word.lower() not in topic_terms.lower() else topic_terms
     try:
-        enc_q = urllib.parse.quote(search_terms[:140])
-        wiki_url = (
-            f"https://en.wikipedia.org/w/api.php?action=query&generator=search"
-            f"&gsrsearch={enc_q}&gsrlimit=2&prop=extracts|info&exintro=1&explaintext=1"
-            f"&exchars=480&inprop=url&format=json"
+        s_url = (
+            f"https://en.wikipedia.org/w/api.php?action=query&list=search"
+            f"&srsearch={urllib.parse.quote(search_q[:140])}&srlimit=5&format=json"
         )
-        req = urllib.request.Request(wiki_url, headers=headers)
-        with urllib.request.urlopen(req, timeout=4.0) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        pages = list((data.get("query") or {}).get("pages", {}).values())
-        pages.sort(key=lambda p: p.get("index", 99))
-        for p in pages[:2]:
+        with urllib.request.urlopen(urllib.request.Request(s_url, headers=headers), timeout=3.5) as r:
+            hits = json.loads(r.read().decode("utf-8")).get("query", {}).get("search", [])
+        if not hits and species_word.lower() in search_q.lower():
+            # Retry without species qualifier if too narrow
+            s_url2 = (
+                f"https://en.wikipedia.org/w/api.php?action=query&list=search"
+                f"&srsearch={urllib.parse.quote(topic_terms[:140])}&srlimit=4&format=json"
+            )
+            with urllib.request.urlopen(urllib.request.Request(s_url2, headers=headers), timeout=3.0) as r:
+                hits = json.loads(r.read().decode("utf-8")).get("query", {}).get("search", [])
+        if not hits:
+            return results
+
+        vet_hints = ("dog", "cat", "canine", "feline", "rabbit", "bird", "avian", "fish", "reptile", "veterinary", "animal", "pet", "toxic", "poison", "disease", "syndrome", "virus", "infection", "health")
+        bad_hints = ("(film)", "(song)", "(album)", "(band)", "(novel)", "disambiguation", "(tv series)")
+
+        def score_hit(idx_hit):
+            idx, h = idx_hit
+            title_l = (h.get("title") or "").lower()
+            snip_l = re.sub(r"<[^>]+>", " ", h.get("snippet") or "").lower()
+            sc = 10 - idx * 2
+            if any(b in title_l for b in bad_hints):
+                sc -= 15
+            sc += sum(2 for k in vet_hints if k in title_l or k in snip_l)
+            if species_word.lower() in title_l or species_word.lower() in snip_l:
+                sc += 3
+            return sc
+
+        ranked = [h for _, h in sorted(enumerate(hits), key=score_hit, reverse=True)]
+        top_title = ranked[0]["title"]
+
+        # Fetch full multi-section plain text (up to 3800 chars) on best page
+        f_url = (
+            f"https://en.wikipedia.org/w/api.php?action=query&titles={urllib.parse.quote(top_title)}"
+            f"&prop=extracts|info&explaintext=1&exchars=3800&inprop=url&format=json"
+        )
+        with urllib.request.urlopen(urllib.request.Request(f_url, headers=headers), timeout=3.5) as r1:
+            pages = list((json.loads(r1.read().decode("utf-8")).get("query") or {}).get("pages", {}).values())
+        for p in pages:
             extract = (p.get("extract") or "").strip()
-            if extract and len(extract) > 40:
+            if extract and len(extract) > 50:
+                clean_full = re.sub(r"\s+", " ", extract)
                 results.append({
                     "source_type": "Live Web Source",
-                    "source_title": p.get("title", "Wikipedia Reference"),
+                    "source_title": p.get("title", top_title),
                     "url": p.get("fullurl", ""),
-                    "summary": extract.replace("\n", " "),
+                    "summary": clean_full[:460],
+                    "full_text": clean_full,
+                })
+
+        # Fetch intro on secondary match if available
+        if len(ranked) > 1:
+            second_title = ranked[1]["title"]
+            f_url2 = (
+                f"https://en.wikipedia.org/w/api.php?action=query&titles={urllib.parse.quote(second_title)}"
+                f"&prop=extracts|info&exintro=1&explaintext=1&exchars=750&inprop=url&format=json"
+            )
+            with urllib.request.urlopen(urllib.request.Request(f_url2, headers=headers), timeout=3.0) as r2:
+                pages2 = list((json.loads(r2.read().decode("utf-8")).get("query") or {}).get("pages", {}).values())
+            for p in pages2:
+                extract = (p.get("extract") or "").strip()
+                if extract and len(extract) > 50:
+                    clean_ext = re.sub(r"\s+", " ", extract)
+                    results.append({
+                        "source_type": "Live Web Source",
+                        "source_title": p.get("title", second_title),
+                        "url": p.get("fullurl", ""),
+                        "summary": clean_ext[:420],
+                        "full_text": clean_ext,
+                    })
+    except Exception:
+        pass
+    return results
+
+
+def _fetch_pubmed_research(topic_terms: str, species_label: str, headers: dict) -> list[dict]:
+    """Fetch peer-reviewed veterinary abstracts via NCBI PubMed esearch + efetch XML."""
+    results = []
+    if not topic_terms:
+        return results
+    species_word = (species_label or "").split("(")[0].strip()
+    try:
+        pm_q = urllib.parse.quote(f"{topic_terms[:95]} {species_word} veterinary")
+        esearch = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=2&sort=relevance&term={pm_q}"
+        with urllib.request.urlopen(urllib.request.Request(esearch, headers=headers), timeout=3.5) as r1:
+            id_list = json.loads(r1.read().decode("utf-8")).get("esearchresult", {}).get("idlist", [])
+        if not id_list:
+            # Broader search without 'veterinary'
+            pm_q2 = urllib.parse.quote(f"{topic_terms[:95]} {species_word}")
+            esearch2 = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=2&sort=relevance&term={pm_q2}"
+            with urllib.request.urlopen(urllib.request.Request(esearch2, headers=headers), timeout=3.0) as r1b:
+                id_list = json.loads(r1b.read().decode("utf-8")).get("esearchresult", {}).get("idlist", [])
+        if not id_list:
+            return results
+
+        ids_csv = ",".join(id_list[:2])
+        efetch = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id={ids_csv}&retmode=xml"
+        with urllib.request.urlopen(urllib.request.Request(efetch, headers=headers), timeout=4.0) as r2:
+            xml_bytes = r2.read()
+
+        root = ET.fromstring(xml_bytes)
+        for art in root.findall(".//PubmedArticle"):
+            pmid = (art.findtext(".//MedlineCitation/PMID") or "").strip()
+            title = "".join(art.find(".//ArticleTitle").itertext()).strip().rstrip(".") if art.find(".//ArticleTitle") is not None else ""
+            journal = (art.findtext(".//Journal/ISOAbbreviation") or art.findtext(".//Journal/Title") or "PubMed").strip()
+            year = (art.findtext(".//JournalIssue/PubDate/Year") or "").strip()
+            abs_parts = []
+            for abs_el in art.findall(".//Abstract/AbstractText"):
+                txt = "".join(abs_el.itertext()).strip()
+                if txt:
+                    lbl = abs_el.attrib.get("Label", "")
+                    abs_parts.append(f"{lbl}: {txt}" if lbl else txt)
+            abstract_full = re.sub(r"\s+", " ", " ".join(abs_parts)).strip()
+            if title:
+                summary_txt = abstract_full[:460] if abstract_full else f"Peer-reviewed paper in {journal} ({year}): {title}."
+                results.append({
+                    "source_type": "Peer-Reviewed Literature",
+                    "source_title": f"{title[:88]} ({journal} {year})".strip(),
+                    "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else "https://pubmed.ncbi.nlm.nih.gov/",
+                    "summary": summary_txt,
+                    "full_text": f"{title}. {abstract_full}".strip(),
                 })
     except Exception:
         pass
+    return results
 
-    # 2. NCBI PubMed Veterinary Literature (for clinical/disease queries)
-    clinical_kws = ("parvo", "virus", "disease", "infection", "cancer", "diabet", "kidney", "renal", "arthritis", "seizure", "stasis", "vaccine", "symptom", "treatment", "tumor")
-    if any(k in q_clean.lower() for k in clinical_kws):
+
+def _fetch_openfda_vet(topic_tokens: list[str], species_label: str, headers: dict) -> list[dict]:
+    """Query OpenFDA Animal & Veterinary adverse event database for medication/treatment queries."""
+    med_kws = {
+        "apoquel", "oclacitinib", "simparica", "bravecto", "nexgard", "heartgard", "interceptor",
+        "benadryl", "diphenhydramine", "rimadyl", "carprofen", "metacam", "meloxicam", "gabapentin",
+        "prednisone", "prednisolone", "amoxicillin", "clavamox", "metronidazole", "trazodone",
+        "cerenia", "maropitant", "cytopoint", "insulin", "flea", "tick", "heartworm", "vaccine",
+        "antibiotic", "medication", "medicine", "drug", "nsaid", "ibuprofen", "acetaminophen", "xylitol",
+    }
+    matched_terms = [t for t in topic_tokens if t in med_kws]
+    if not matched_terms:
+        return []
+    term = matched_terms[0]
+    species_word = (species_label or "").split("(")[0].strip()
+    try:
+        q_param = urllib.parse.quote(f'"{term}"')
+        url = f"https://api.fda.gov/animalandveterinary/event.json?search={q_param}&limit=3"
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=3.5) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        recs = data.get("results", [])
+        if not recs:
+            return []
+        reactions = []
+        drugs = []
+        target_sp = []
+        for rec in recs:
+            sp_val = (rec.get("animal") or {}).get("species")
+            if sp_val and sp_val not in target_sp:
+                target_sp.append(sp_val)
+            for rx in (rec.get("reaction") or [])[:3]:
+                pt = rx.get("veddra_term_name")
+                if pt and pt not in reactions:
+                    reactions.append(pt)
+            for dr in (rec.get("drug") or [])[:2]:
+                for ai in (dr.get("active_ingredients") or []):
+                    nm = ai.get("name")
+                    if nm and nm not in drugs:
+                        drugs.append(nm)
+        if reactions or drugs:
+            sp_txt = ", ".join(target_sp[:3]) or species_word
+            dr_txt = ", ".join(drugs[:3]) or term.title()
+            rx_txt = ", ".join(reactions[:5]) or "variable reactions reported"
+            summary = (
+                f"OpenFDA Animal & Veterinary reports involving {dr_txt} (species noted: {sp_txt}) "
+                f"commonly document monitoring for: {rx_txt}."
+            )
+            return [{
+                "source_type": "FDA Veterinary Safety Data",
+                "source_title": f"OpenFDA Animal & Veterinary Report ({term.title()})",
+                "url": "https://open.fda.gov/apis/animalandveterinary/event/",
+                "summary": summary,
+                "full_text": summary,
+            }]
+    except Exception:
+        pass
+    return []
+
+
+def search_web_context(query: str, species_label: str, breed_name: str = "", pet_name: str = "") -> list[dict]:
+    """
+    Parallel multi-source live internet research (Wikipedia full article extracts,
+    NCBI PubMed peer-reviewed XML abstracts, and OpenFDA Animal & Veterinary data).
+    Timeout-guarded so offline/sandboxed environments degrade gracefully.
+    """
+    tokens = _extract_topic_words(query, pet_name)
+    if not tokens:
+        q_fallback = re.sub(r"[^a-zA-Z0-9\s\-]", " ", (query or "")).strip()
+        if not q_fallback:
+            return []
+        topic_terms = q_fallback
+    else:
+        topic_terms = " ".join(tokens[:10])
+
+    headers = {"User-Agent": "FurryFriendPetCare/2.0 (https://github.com/mithanbj/furry-friend)"}
+    clinical_kws = (
+        "parvo", "virus", "disease", "infection", "cancer", "diabet", "kidney", "renal", "arthritis",
+        "seizure", "stasis", "vaccine", "symptom", "treatment", "tumor", "bladder", "swim", "vomit",
+        "diarrhea", "toxic", "poison", "xylitol", "grape", "chocolate", "itch", "ear", "skin",
+        "eye", "cough", "allerg", "parasite", "worm", "flea", "tick", "feather", "scale", "shell",
+        "limp", "pain", "bite", "nutrition", "diet", "hay", "pellet", "health", "fever", "uti",
+    )
+    run_pubmed = any(k in topic_terms for k in clinical_kws)
+
+    wiki_res, pubmed_res, fda_res = [], [], []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_wiki = pool.submit(_fetch_wikipedia_research, topic_terms, species_label, headers)
+        f_pub = pool.submit(_fetch_pubmed_research, topic_terms, species_label, headers) if run_pubmed else None
+        f_fda = pool.submit(_fetch_openfda_vet, tokens, species_label, headers)
         try:
-            pm_q = urllib.parse.quote(f"{q_clean[:100]} {species_label} veterinary")
-            esearch = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=1&term={pm_q}"
-            with urllib.request.urlopen(urllib.request.Request(esearch, headers=headers), timeout=3.5) as r1:
-                id_list = json.loads(r1.read().decode("utf-8")).get("esearchresult", {}).get("idlist", [])
-            if id_list:
-                pmid = id_list[0]
-                esum = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id={pmid}"
-                with urllib.request.urlopen(urllib.request.Request(esum, headers=headers), timeout=3.5) as r2:
-                    doc = json.loads(r2.read().decode("utf-8")).get("result", {}).get(pmid, {})
-                title = (doc.get("title") or "").strip().rstrip(".")
-                journal = doc.get("fulljournalname") or doc.get("source") or "PubMed"
-                pubdate = doc.get("pubdate") or ""
-                if title:
-                    results.append({
-                        "source_type": "Peer-Reviewed Literature",
-                        "source_title": f"{title[:90]} ({journal} {pubdate})".strip(),
-                        "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
-                        "summary": f"Published in {journal} ({pubdate}): {title}.",
-                    })
+            wiki_res = f_wiki.result(timeout=5.5)
         except Exception:
-            pass
+            wiki_res = []
+        if f_pub:
+            try:
+                pubmed_res = f_pub.result(timeout=5.5)
+            except Exception:
+                pubmed_res = []
+        try:
+            fda_res = f_fda.result(timeout=4.5)
+        except Exception:
+            fda_res = []
 
-    return results[:3]
+    combined = [*wiki_res[:2], *pubmed_res[:2], *fda_res[:1]]
+    return combined[:4]
+
+
+def extract_relevant_findings(query: str, species_label: str, pet_name: str, web_results: list[dict], limit: int = 3) -> list[dict]:
+    """
+    Score and extract the most relevant factual sentences from live researched texts
+    so answers directly address the user's exact question in plain English.
+    """
+    if not web_results:
+        return []
+    q_tokens = set(_extract_topic_words(query, pet_name))
+    sp_word = (species_label or "").split("(")[0].strip().lower()
+    if sp_word:
+        q_tokens.add(sp_word)
+
+    vet_bonus = {"dog", "dogs", "cat", "cats", "pet", "pets", "animal", "animals", "veterinary", "toxic", "toxicity", "poison", "symptom", "symptoms", "treatment", "prevent", "cause", "causes", "fatal", "safe", "dangerous", "emergency", "dose"}
+    candidates = []
+    seen_norm = set()
+
+    for idx, wr in enumerate(web_results):
+        text = wr.get("full_text") or wr.get("summary") or ""
+        # Strip wiki section markers like == Toxicity in dogs == into sentence boundary
+        text = re.sub(r"\s*={2,}\s*([^=]+?)\s*={2,}\s*", r". \1: ", text)
+        raw_sents = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])", text)
+        for s_idx, sent in enumerate(raw_sents):
+            s = sent.strip()
+            if len(s) < 42 or len(s) > 420:
+                continue
+            s_low = s.lower()
+            if any(bad in s_low for bad in ("isbn ", "doi:", "pmid:", "retrieved ", "archived from", "external links", "further reading", "see also")):
+                continue
+            norm = re.sub(r"[^a-z0-9]+", "", s_low)[:60]
+            if norm in seen_norm:
+                continue
+            seen_norm.add(norm)
+            s_words = set(re.findall(r"[a-z0-9]+", s_low))
+            overlap = len(q_tokens & s_words)
+            v_hits = len(vet_bonus & s_words)
+            score = overlap * 3.0 + v_hits * 1.2 - idx * 0.4 - (0.3 if s_idx > 14 else 0.0)
+            if sp_word and sp_word in s_words:
+                score += 2.5
+            if score >= 2.0 or (s_idx <= 1 and len(q_tokens & s_words) >= 1):
+                candidates.append((score, idx, s_idx, {
+                    "sentence": s,
+                    "source_title": wr.get("source_title", "Live Web Reference"),
+                    "source_type": wr.get("source_type", "Live Web Source"),
+                    "url": wr.get("url", ""),
+                }))
+
+    candidates.sort(key=lambda x: (-x[0], x[1], x[2]))
+    return [c[3] for c in candidates[:limit]]
 
 
 def build_system_prompt(
@@ -609,6 +885,7 @@ def build_system_prompt(
     body_area: str = "",
     image_analysis: dict | None = None,
     web_results: list[dict] | None = None,
+    web_findings: list[dict] | None = None,
 ) -> str:
     pet = ctx["pet"]
     breed_info = ctx["breed_info"]
@@ -619,11 +896,11 @@ def build_system_prompt(
     lines = [
         "You are Furry Friend, a warm, clinically accurate veterinary triage & pet care AI assistant.",
         "RESPONSE FORMAT & CLINICAL ACCURACY RULES:",
-        "1. READ THE USER'S EXACT QUESTION FIRST: Answer the user's specific question directly, clearly, and accurately in the very first 1–2 sentences (**Direct Answer:**) before adding supporting context.",
+        "1. READ THE USER'S EXACT QUESTION FIRST: Answer the user's specific question directly, accurately, and in plain everyday English (easy to understand; briefly explain medical terms) in the very first 1–2 sentences (**Direct Answer:**) before supporting details.",
         "2. Include a crisp urgency badge (`### Urgency Classification: **Now**` / `**Soon**` / `**Monitor**`).",
         "3. Explicitly cross-check your answer against the active pet's species, breed watchouts, weight, documented allergies, and current medications. Never suggest foods/treats containing a documented allergen, and NEVER recommend human NSAIDs/acetaminophen.",
         "4. If urgent red flags are present, put immediate 24-hour emergency action FIRST.",
-        "5. Ground guidance in the Vet-Reviewed Knowledge Base references below; never guess prescription dosages.",
+        "5. Ground answers actively in the Live Internet Research Findings and Vet-Reviewed Knowledge Base below; never guess prescription dosages or invent canned filler.",
         "6. End with a one-line medical disclaimer noting this is educational guidance and cannot diagnose or prescribe.",
     ]
 
@@ -668,8 +945,13 @@ def build_system_prompt(
     if red_flags:
         lines.append("\nDETECTED RED FLAGS (CRITICAL): " + ", ".join(rf["category"] for rf in red_flags))
 
+    if web_findings:
+        lines.append("\nKEY EXTRACTED RESEARCH FACTS (Directly relevant to this question):")
+        for wf in web_findings:
+            lines.append(f"- [{wf['source_title']}] {wf['sentence']}")
+
     if web_results:
-        lines.append("\nLIVE INTERNET SEARCH RESULTS (Synthesize accurately and cite when helpful):")
+        lines.append("\nLIVE INTERNET SEARCH SOURCES:")
         for wr in web_results:
             lines.append(f"- [{wr['source_type']}] {wr['source_title']} ({wr.get('url', '')}): {wr['summary']}")
 
@@ -680,9 +962,56 @@ def build_system_prompt(
     return "\n".join(lines)
 
 
+def _call_pollinations_ai(system_prompt: str, history: list[dict], user_message: str) -> str | None:
+    """
+    Call Pollinations public generative AI endpoint with cooldown protection (1 req / 45s per network).
+    Returns clean answer text or None so live research synthesis responds cleanly without errors.
+    """
+    global _POLLINATIONS_NEXT_OK
+    with _POLLINATIONS_LOCK:
+        if time.time() < _POLLINATIONS_NEXT_OK:
+            return None
+
+    messages = [{"role": "system", "content": system_prompt[:2800]}]
+    for h in history[-4:]:
+        messages.append({"role": "user" if h["role"] == "user" else "assistant", "content": (h["content"] or "")[:600]})
+    messages.append({"role": "user", "content": user_message})
+
+    payload = {"messages": messages, "seed": int(time.time()) % 100000}
+    req = urllib.request.Request(
+        "https://text.pollinations.ai/",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "FurryFriendPetCare/2.0 (https://github.com/mithanbj/furry-friend)",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=16.0) as resp:
+            txt = resp.read().decode("utf-8", errors="replace").strip()
+    except urllib.error.HTTPError as he:
+        if he.code in (402, 429, 503):
+            with _POLLINATIONS_LOCK:
+                _POLLINATIONS_NEXT_OK = time.time() + 46.0
+        return None
+    except Exception:
+        return None
+
+    if not txt or "free limit reached" in txt.lower():
+        with _POLLINATIONS_LOCK:
+            _POLLINATIONS_NEXT_OK = time.time() + 46.0
+        return None
+
+    # Strip promotional Pollinations footer if appended
+    txt = re.split(r"\n+---\s*\n+\*\*Support Pollinations", txt, maxsplit=1)[0].strip()
+    txt = re.split(r"\n+Powered by Pollinations", txt, maxsplit=1)[0].strip()
+    return txt if len(txt) >= 60 else None
+
+
 def call_external_llm(settings: dict, system_prompt: str, history: list[dict], user_message: str, image_data_url: str = "") -> tuple[str | None, str | None]:
-    """Call configured LLM provider (Gemini, OpenAI, Anthropic, Ollama, or OpenAI-compatible). Returns (text, error)."""
-    provider = settings.get("llm_provider", "builtin")
+    """Call configured LLM provider (Internet AI, Gemini, OpenAI, Anthropic, Ollama, or OpenAI-compatible). Returns (text, error)."""
+    provider = settings.get("llm_provider", "internet_ai")
     model = settings.get("llm_model", "").strip()
     api_key = settings.get("llm_api_key", "").strip()
 
@@ -698,6 +1027,26 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
 
     if provider == "builtin":
         return None, None
+
+    if provider == "internet_ai":
+        if image_data_url:
+            # Prefer configured env multimodal key if available; otherwise use local ROI + vision pre-screen
+            env_gem = os.environ.get("GEMINI_API_KEY", "")
+            env_oai = os.environ.get("OPENAI_API_KEY", "")
+            if env_gem:
+                provider = "gemini"
+                api_key = env_gem
+            elif env_oai:
+                provider = "openai"
+                api_key = env_oai
+            else:
+                return None, None
+        else:
+            ai_text = _call_pollinations_ai(system_prompt, history, user_message)
+            if ai_text:
+                return ai_text, None
+            # Seamless fallback to live multi-source research synthesizer without scary error banner
+            return None, None
 
     img_mime = ""
     img_b64 = ""
@@ -858,11 +1207,12 @@ def generate_builtin_clinical_response(
     has_image: bool = False,
     image_analysis: dict | None = None,
     web_results: list[dict] | None = None,
+    web_findings: list[dict] | None = None,
 ) -> tuple[str, str]:
     """
-    Built-in Vet-Reviewed Clinical Response Engine (zero external key required).
-    Synthesizes pet profile, breed watchouts, allergies, meds, habit history,
-    follow-up context, and image telemetry into structured clinical guidance.
+    Question-First Research & Clinical Response Engine (zero external key required).
+    First inspects the user's exact question and extracts plain-English answers from live
+    web/veterinary research (Wikipedia, PubMed, OpenFDA) alongside critical pet safety checks.
     """
     pet = ctx["pet"]
     breed_info = ctx["breed_info"]
@@ -871,6 +1221,9 @@ def generate_builtin_clinical_response(
     species_label = species_info.get("label", species)
     breed_name = breed_info.get("name", pet["breed"])
     q = (user_message or "").lower()
+    findings = web_findings if web_findings is not None else extract_relevant_findings(
+        user_message, species_label, pet["name"], web_results or [], limit=3
+    )
 
     # Carry forward context on short follow-up questions
     if len(q.split()) <= 6 and ctx.get("history"):
@@ -981,6 +1334,12 @@ def generate_builtin_clinical_response(
         "raisin": ("NO — Raisins are highly toxic to dogs", "Even a few raisins can cause acute kidney failure; seek immediate veterinary care."),
         "onion": ("NO — Onions, garlic, and chives are toxic to dogs, cats, rabbits, and birds", "They damage red blood cells (hemolytic anemia) even when cooked or powdered."),
         "garlic": ("NO — Garlic is toxic to dogs, cats, rabbits, and birds", "Causes oxidative red blood cell damage; avoid all garlic-seasoned foods."),
+        "xylitol": ("NO — Xylitol (birch sugar) is severely and rapidly fatal to dogs", "Even tiny amounts trigger massive insulin release (life-threatening hypoglycemia) and acute liver failure; seek immediate **Now** emergency vet care."),
+        "birch sugar": ("NO — Birch sugar (xylitol) is rapidly fatal to dogs", "Triggers severe hypoglycemia and liver failure; seek emergency vet care immediately."),
+        "macadamia": ("NO — Macadamia nuts are toxic to dogs", "Can cause hind-limb weakness, tremors, vomiting, and fever within 12 hours."),
+        "lily": ("NO — True lilies (Lilium/Hemerocallis) are fatally toxic to cats", "Even small exposures (pollen, leaves, vase water) cause acute kidney failure in cats; seek immediate **Now** ER care."),
+        "caffeine": ("NO — Caffeine (coffee, tea, energy drinks) is toxic to pets", "Stimulants cause rapid heart rate, tremors, and seizures; seek immediate veterinary care."),
+        "alcohol": ("NO — Alcohol is dangerously toxic to all pets", "Causes hypoglycemia, dangerously low body temperature, and respiratory depression."),
     }
 
     is_portion_query = any(p in q for p in ("portion", "how much food", "calorie", "kcal", "cups", "grams", "daily food"))
@@ -1014,11 +1373,6 @@ def generate_builtin_clinical_response(
             f"**Normal {species_label} body temperature is {avg_t}.** "
             f"A rectal digital thermometer is most accurate in dogs/cats/rabbits; readings above 103.5°F (39.7°C) or below 99°F (37.2°C) warrant a **Soon/Now** vet check."
         )
-    elif not direct_answer and any(w in q for w in ("bathe", "bath", "wash", "shampoo", "groom", "brush", "shed", "nail")):
-        direct_answer = (
-            f"**For {pet['name']} ({breed_name}), recommended grooming is: {breed_info.get('grooming', 'regular brushing & periodic nail trims')}.** "
-            f"Most dogs only need a gentle pet-safe bath every 4–8 weeks (over-bathing dries the skin); cats rarely need baths unless soiled; dry ear canals thoroughly after water."
-        )
     elif not direct_answer and any(w in q for w in ("how much water", "water intake", "drink enough", "hydration")):
         ml_est = round(float(pet.get("weight_kg") or 5.0) * 55)
         direct_answer = (
@@ -1051,7 +1405,51 @@ def generate_builtin_clinical_response(
     care_steps = []
     watch_signs = []
 
-    if any(w in q for w in ["food", "eat", "diet", "feed", "portion", "weight", "nutrition", "hungry", "treat"]) and not direct_answer:
+    if is_portion_query:
+        nut = compute_nutrition_guidance(
+            species, pet["weight_kg"], pet["age_stage"], pet["activity_level"],
+            pet.get("conditions", ""), pet.get("allergies", ""),
+        )
+        direct_answer = f"**{nut['summary']}**"
+        care_steps.append(f"**Daily Portion & Energy Target:** {nut['summary']}")
+        if personalize and pet.get("food"):
+            care_steps.append(f"**Current Diet Review:** {pet['name']} is currently on *{pet['food']}*—measure portions with a standard measuring cup or gram scale to keep body condition score at 4–5/9.")
+        care_steps.append(f"**Strictly Avoid / Toxins:** {nut['avoid_toxins']}")
+        if nut["condition_notes"] and personalize:
+            care_steps.extend(f"**Profile Adjustment:** {c}" for c in nut["condition_notes"])
+        watch_signs.append("Sudden food refusal >24 hours (>12 hours for rabbits/small mammals), unexplained weight loss, or repeated post-meal vomiting.")
+
+    elif findings:
+        # Question-First Live Research Synthesis (replaces predefined boilerplate whenever web research found facts)
+        if not direct_answer:
+            f0 = findings[0]
+            direct_answer = f"**Direct Answer (from live research):** {f0['sentence']}"
+        for f_item in findings[1:3]:
+            if f_item["sentence"] not in direct_answer:
+                care_steps.append(f"**Key Research Detail (*{f_item['source_title']}*):** {f_item['sentence']}")
+        if not care_steps and web_results:
+            w0 = web_results[0]
+            if w0.get("summary") and w0["summary"][:80] not in direct_answer:
+                care_steps.append(f"**Additional Context (*{w0['source_title']}*):** {w0['summary'][:260]}{'...' if len(w0['summary']) > 260 else ''}")
+        if personalize and pet.get("allergies"):
+            care_steps.append(f"**Allergy Check for {pet['name']}:** Avoid products, foods, or triggers linked to **{pet['allergies']}**.")
+        if species == "rabbit" and any(w in q for w in ("eat", "poop", "pellet", "stasis", "appetite", "hay")):
+            care_steps.append("**Rabbit Critical Rule:** Unlimited fresh grass hay keeps gut motility moving; >8–12 hours without eating or fecal pellets needs **Soon/Now** exotic vet care.")
+        elif species == "fish":
+            care_steps.append("**Water Quality Check:** Always test Ammonia (0 ppm), Nitrite (0 ppm), Nitrate (<20 ppm), pH, and temperature alongside symptom care.")
+        elif species == "bird":
+            care_steps.append("**Avian Safety Reminder:** Keep away from cold drafts and non-stick cookware (PTFE/Teflon) fumes; fluffed feathers/tail-bobbing needs prompt avian care.")
+        elif species == "reptile":
+            care_steps.append("**Husbandry Check:** Confirm warm/cool temperatures and linear UVB bulb age (<6–12 months), as lighting & heat drive reptile digestion and immunity.")
+        if web_results:
+            cited = [
+                f"[{w['source_title']}]({w['url']})" if w.get("url") else f"**{w['source_title']}**"
+                for w in web_results[:2]
+            ]
+            care_steps.append(f"**Live Sources Researched:** {' • '.join(cited)}")
+        watch_signs.append("Vomiting/diarrhea >24h, food or water refusal, breathing trouble, severe lethargy, or worsening pain.")
+
+    elif any(w in q for w in ["food", "eat", "diet", "feed", "portion", "weight", "nutrition", "hungry", "treat"]) and not direct_answer:
         nut = compute_nutrition_guidance(
             species, pet["weight_kg"], pet["age_stage"], pet["activity_level"],
             pet.get("conditions", ""), pet.get("allergies", ""),
@@ -1458,10 +1856,12 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
 
             web_enabled = settings.get("internet_search_enabled", "true") == "true"
             web_results = []
+            web_findings = []
             if web_enabled and message and not image_data_url:
                 sp_lbl = ctx["species_info"].get("label", ctx["pet"]["species"])
                 br_nm = ctx["breed_info"].get("name", ctx["pet"]["breed"])
-                web_results = search_web_context(message, sp_lbl, br_nm)
+                web_results = search_web_context(message, sp_lbl, br_nm, pet_name=ctx["pet"]["name"])
+                web_findings = extract_relevant_findings(message, sp_lbl, ctx["pet"]["name"], web_results, limit=4)
                 for wr in web_results[:2]:
                     sources.append({
                         "source_type": wr["source_type"],
@@ -1472,18 +1872,29 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             system_prompt = build_system_prompt(
                 ctx, articles, red_flags, personalize, body_area,
                 image_analysis=image_analysis, web_results=web_results,
+                web_findings=web_findings,
             )
-            llm_reply, llm_err = call_external_llm(
-                settings,
-                system_prompt,
-                ctx["history"] if personalize else [],
-                message or f"Please perform a preliminary visual check of this {body_area or 'pet'} photo.",
-                image_data_url,
-            )
+            # For urgent red-flag emergencies under auto internet_ai, prioritize deterministic NOW ER triage immediately
+            if red_flags and settings.get("llm_provider", "internet_ai") == "internet_ai":
+                llm_reply, llm_err = None, None
+            else:
+                llm_reply, llm_err = call_external_llm(
+                    settings,
+                    system_prompt,
+                    ctx["history"] if personalize else [],
+                    message or f"Please perform a preliminary visual check of this {body_area or 'pet'} photo.",
+                    image_data_url,
+                )
 
             urgency = "Monitor"
             if llm_reply:
                 reply_text = llm_reply
+                if web_results and "http" not in reply_text and "Researched From" not in reply_text:
+                    top_links = " • ".join(
+                        f"[{w['source_title']}]({w['url']})" if w.get("url") else w["source_title"]
+                        for w in web_results[:2]
+                    )
+                    reply_text += f"\n\n**Researched Sources:** {top_links}"
                 if red_flags or "**now**" in llm_reply.lower() or "urgency: now" in llm_reply.lower():
                     urgency = "Now"
                 elif "**soon**" in llm_reply.lower() or "urgency: soon" in llm_reply.lower():
@@ -1499,6 +1910,7 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                     has_image=bool(image_data_url),
                     image_analysis=image_analysis,
                     web_results=web_results,
+                    web_findings=web_findings,
                 )
                 if llm_err:
                     reply_text += f"\n\n> *Note: {llm_err}*"

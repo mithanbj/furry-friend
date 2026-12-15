@@ -72,6 +72,7 @@
 
   function inlineMd(s) {
     return s
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/\*(.+?)\*/g, '<em>$1</em>');
   }
@@ -197,8 +198,9 @@
   }
 
   function renderLlmStatus() {
-    const prov = state.settings.llm_provider || 'builtin';
+    const prov = state.settings.llm_provider || 'internet_ai';
     const labels = {
+      internet_ai: 'LLM: Internet AI + Web Research',
       builtin: 'LLM: Built-in Vet Engine',
       gemini: `LLM: Gemini (${state.settings.llm_model || 'gemini-2.5-flash'})`,
       openai: `LLM: OpenAI (${state.settings.llm_model || 'gpt-4o-mini'})`,
@@ -206,7 +208,7 @@
       ollama: `LLM: Ollama (${state.settings.llm_model || 'llama3.2'})`,
       openai_compatible: `LLM: Custom (${state.settings.llm_model || 'custom-llm'})`,
     };
-    $('#llmStatusLabel').textContent = labels[prov] || labels.builtin;
+    $('#llmStatusLabel').textContent = labels[prov] || labels.internet_ai;
     $('#llmProvider').value = prov;
     $('#llmModel').value = state.settings.llm_model || '';
     $('#llmOllamaUrl').value = state.settings.ollama_url || 'http://localhost:11434/api/chat';

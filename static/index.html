@@ -788,15 +788,16 @@
         <button class="btn-glass btn-sm" data-close="llmModal">✕</button>
       </div>
       <p style="font-size:0.84rem; color:var(--ink-secondary); margin-top:0;">
-        Choose an LLM provider to power personalized, vet-knowledge-grounded answers and photo analysis. The <strong>Built-in Vet-Reviewed Clinical Engine</strong> works offline with zero API keys required.
+        Choose an LLM provider to power personalized, web-researched answers and photo analysis. <strong>Internet AI + Live Web Research (Auto)</strong> searches Wikipedia, PubMed &amp; OpenFDA and queries public AI automatically with zero API keys required (or add a free <strong>Gemini</strong> / <strong>Groq</strong> key for unlimited high-speed vision + chat).
       </p>
       <form id="llmSettingsForm">
         <div class="grid-2">
           <div class="field-group">
             <label class="field-label">Provider</label>
             <select class="glass-select" id="llmProvider">
-              <option value="builtin">Built-in Vet-Reviewed Clinical Engine (Instant / Offline)</option>
-              <option value="gemini">Google Gemini (Multimodal Vision + Text)</option>
+              <option value="internet_ai">Internet AI + Live Web Research (Auto / Free)</option>
+              <option value="builtin">Built-in Vet-Reviewed Clinical Engine (Offline KB)</option>
+              <option value="gemini">Google Gemini (Multimodal Vision + Google Search)</option>
               <option value="openai">OpenAI GPT (Multimodal Vision + Text)</option>
               <option value="anthropic">Anthropic Claude (Multimodal Vision + Text)</option>
               <option value="ollama">Local Ollama LLM (Private Localhost)</option>
@@ -819,8 +820,8 @@
         </div>
         <label class="timeline-item" style="cursor:pointer; align-items:center; margin-bottom:12px;">
           <div>
-            <strong>🌐 Live Internet Search Grounding</strong>
-            <div style="font-size:0.75rem; color:var(--ink-muted);">Fetch live Wikipedia, PubMed veterinary literature &amp; Gemini Search context</div>
+            <strong>🌐 Live Internet Search &amp; Research Grounding</strong>
+            <div style="font-size:0.75rem; color:var(--ink-muted);">Actively research Wikipedia articles, PubMed veterinary abstracts, OpenFDA safety data &amp; Gemini Search before answering</div>
           </div>
           <input type="checkbox" class="glass-switch" id="llmInternetSearch" checked />
         </label>
