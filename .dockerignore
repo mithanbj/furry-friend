@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite
+furry_friend.db
+.git/
+.env
+*.docx

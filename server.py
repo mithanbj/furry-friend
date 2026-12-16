@@ -48,7 +48,7 @@ from knowledge_base import (
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-DB_PATH = os.path.join(BASE_DIR, "furry_friend.db")
+DB_PATH = os.environ.get("FURRY_FRIEND_DB") or os.path.join(BASE_DIR, "furry_friend.db")
 DB_LOCK = threading.Lock()
 _POLLINATIONS_LOCK = threading.Lock()
 _POLLINATIONS_NEXT_OK = 0.0
@@ -161,6 +161,7 @@ def analyze_uploaded_image(image_data_url: str, body_area: str = "") -> dict | N
 
 
 def get_conn() -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
@@ -1019,6 +1020,11 @@ def build_system_prompt(
             lines.append(f"- CRITICAL DIET MISMATCH ALERT: {advisories['diet_alert']}")
         if advisories["weight_alert"]:
             lines.append(f"- WEIGHT SANITY NOTICE: {advisories['weight_alert']}")
+        nut_info = compute_nutrition_guidance(
+            pet["species"], pet["weight_kg"], pet["age_stage"], pet["activity_level"],
+            pet.get("conditions", ""), pet.get("allergies", ""),
+        )
+        lines.append(f"- Computed Daily Feeding / Calorie Reference: {nut_info['summary']} (Include exact kcal target if diet/portion is asked)")
         if breed_info.get("watchouts"):
             lines.append(f"- Breed Predispositions: {breed_info['watchouts']}")
         if stage_note:
@@ -1064,11 +1070,8 @@ def _call_pollinations_ai(system_prompt: str, history: list[dict], user_message:
     """
     global _POLLINATIONS_NEXT_OK
     with _POLLINATIONS_LOCK:
-        rem = _POLLINATIONS_NEXT_OK - time.time()
-    if rem > 2.5:
-        return None
-    if rem > 0:
-        time.sleep(rem + 0.3)
+        if time.time() < _POLLINATIONS_NEXT_OK:
+            return None
 
     messages = [{"role": "system", "content": system_prompt[:2800]}]
     for h in history[-4:]:
@@ -1086,7 +1089,7 @@ def _call_pollinations_ai(system_prompt: str, history: list[dict], user_message:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=20.0) as resp:
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
             txt = resp.read().decode("utf-8", errors="replace").strip()
     except urllib.error.HTTPError as he:
         err_body = ""
@@ -1101,6 +1104,8 @@ def _call_pollinations_ai(system_prompt: str, history: list[dict], user_message:
                 _POLLINATIONS_NEXT_OK = time.time() + wait_sec
         return None
     except Exception:
+        with _POLLINATIONS_LOCK:
+            _POLLINATIONS_NEXT_OK = time.time() + 30.0
         return None
 
     if not txt or "free limit reached" in txt.lower():
@@ -1566,7 +1571,7 @@ def generate_builtin_clinical_response(
     is_clinical_symptom = any(s in q for s in (
         "vomit", "diarrhea", "stool", "poop", "appetite", "sick", "cough", "limp", "letharg",
         "eye", "urine", "pee", "tank", "water", "uvb", "stasis", "not eat", "hasn't eat",
-        "haven't eat", "has not eat", "won't eat", "refus", "isn't eat",
+        "haven't eat", "has not eat", "won't eat", "refus", "isn't eat", "sleepy",
     ))
 
     if is_portion_query:
@@ -1641,7 +1646,9 @@ def generate_builtin_clinical_response(
             care_steps.append(f"**Recent Habit Log:** {advisories['latest_habit']}.")
         watch_signs.append("Head tilt, foul ear odor, bleeding hot spots, facial swelling, or constant scratching.")
 
-    elif any(w in q for w in ["vomit", "diarrhea", "stool", "poop", "appetite", "sick", "cough", "limp", "letharg", "eye", "urine", "pee", "tank", "water", "uvb"]) and not direct_answer:
+    elif is_clinical_symptom and not direct_answer:
+        if any(s in q for s in ("hasn't eat", "has not eat", "not eat", "won't eat", "refus")):
+            urgency = "Soon"
         if age_stage == "juvenile" and any(w in q for w in ("vomit", "diarrhea", "appetite", "letharg")):
             urgency = "Soon"
         if species == "fish":
@@ -1883,6 +1890,10 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path == "/healthz":
+            self._send_json({"ok": True, "service": "furry-friend"})
+            return
 
         if path == "/api/bootstrap":
             with DB_LOCK:
