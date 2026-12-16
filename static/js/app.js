@@ -348,6 +348,12 @@
       const speakHtml = !isUser && ('speechSynthesis' in window)
         ? `<button type="button" class="source-badge speak-btn" data-speak-idx="${idx}" title="Read answer aloud">🔊 Listen</button>`
         : '';
+      const hasSavedKey = Boolean(state.settings.llm_api_key_masked);
+      const engineHtml = !isUser && m.engine_used === 'Online LLM'
+        ? `<span class="source-badge" title="Answered by active online AI model">🤖 Online LLM</span>`
+        : (!isUser && !hasSavedKey && m.engine_used === 'Clinical Engine'
+          ? `<button type="button" class="source-badge open-llm-btn" title="Public AI quota hit or offline — tap to paste free Gemini/Groq key">⚡ Setup Online LLM</button>`
+          : '');
       const imgHtml = m.image_preview
         ? `<div style="margin-bottom:8px;"><img src="${m.image_preview}" alt="Uploaded check" style="max-width:210px; border-radius:12px; border:1px solid rgba(255,255,255,0.8);" /><div style="font-size:0.72rem; opacity:0.85;">Area: ${escapeHtml(m.body_area || 'general')}</div></div>`
         : '';
@@ -358,7 +364,7 @@
           <div class="msg-bubble">
             ${imgHtml}
             ${isUser ? `<p>${escapeHtml(m.content)}</p>` : formatMarkdown(m.content)}
-            ${(urgencyHtml || sourcesHtml || speakHtml) ? `<div class="msg-meta">${urgencyHtml}${sourcesHtml}${speakHtml}</div>` : ''}
+            ${(urgencyHtml || sourcesHtml || speakHtml || engineHtml) ? `<div class="msg-meta">${urgencyHtml}${engineHtml}${sourcesHtml}${speakHtml}</div>` : ''}
           </div>
         </div>
       `;
@@ -383,6 +389,7 @@
       btn.textContent = '⏹ Stop';
       window.speechSynthesis.speak(utt);
     }));
+    box.querySelectorAll('.open-llm-btn').forEach((b) => b.addEventListener('click', () => $('#btnOpenLlmModal')?.click()));
     box.scrollTop = box.scrollHeight;
   }
 
@@ -427,6 +434,7 @@
     typingEl.className = 'msg-row assistant';
     typingEl.innerHTML = `${PetIcons.render(pet.species, pet.breed, 34)}<div class="msg-bubble"><div class="typing-dots"><span></span><span></span><span></span></div></div>`;
     box.appendChild(typingEl);
+    box.querySelectorAll('.open-llm-btn').forEach((b) => b.addEventListener('click', () => $('#btnOpenLlmModal')?.click()));
     box.scrollTop = box.scrollHeight;
 
     try {
@@ -444,6 +452,7 @@
         role: 'assistant',
         content: res.reply,
         urgency: res.urgency,
+        engine_used: res.engine_used || '',
         sources: res.sources || [],
         red_flags: res.red_flags || [],
       });

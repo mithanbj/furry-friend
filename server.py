@@ -52,6 +52,7 @@ DB_PATH = os.environ.get("FURRY_FRIEND_DB") or os.path.join(BASE_DIR, "furry_fri
 DB_LOCK = threading.Lock()
 _POLLINATIONS_LOCK = threading.Lock()
 _POLLINATIONS_NEXT_OK = 0.0
+_LLM7_NEXT_OK = 0.0
 
 
 def now_iso() -> str:
@@ -1089,7 +1090,7 @@ def _call_pollinations_ai(system_prompt: str, history: list[dict], user_message:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=3.5) as resp:
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
             txt = resp.read().decode("utf-8", errors="replace").strip()
     except urllib.error.HTTPError as he:
         err_body = ""
@@ -1141,6 +1142,20 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
         return None, None
 
     if provider == "internet_ai":
+        candidates = []
+        # 1. If user saved an API key in LLM Settings while staying on Auto Free AI, auto-route by prefix
+        if api_key:
+            if api_key.startswith("AIza"):
+                candidates.append({**settings, "llm_provider": "gemini", "llm_api_key": api_key})
+            elif api_key.startswith("gsk_"):
+                candidates.append({**settings, "llm_provider": "openai_compatible", "llm_api_key": api_key, "llm_model": "llama-3.3-70b-versatile", "ollama_url": "https://api.groq.com/openai/v1/chat/completions"})
+            elif api_key.startswith("sk-ant-"):
+                candidates.append({**settings, "llm_provider": "anthropic", "llm_api_key": api_key})
+            elif api_key.startswith("sk-or-"):
+                candidates.append({**settings, "llm_provider": "openai_compatible", "llm_api_key": api_key, "llm_model": "meta-llama/llama-3.3-70b-instruct:free", "ollama_url": "https://openrouter.ai/api/v1/chat/completions"})
+            elif api_key.startswith("sk-"):
+                candidates.append({**settings, "llm_provider": "openai", "llm_api_key": api_key})
+
         env_gem = os.environ.get("GEMINI_API_KEY", "")
         env_oai = os.environ.get("OPENAI_API_KEY", "")
         env_ant = os.environ.get("ANTHROPIC_API_KEY", "")
@@ -1148,15 +1163,17 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
         env_or = os.environ.get("OPENROUTER_API_KEY", "")
         if image_data_url:
             if env_gem:
-                provider, api_key = "gemini", env_gem
-            elif env_oai:
-                provider, api_key = "openai", env_oai
-            elif env_ant:
-                provider, api_key = "anthropic", env_ant
-            else:
-                return None, None
+                candidates.append({**settings, "llm_provider": "gemini", "llm_api_key": env_gem})
+            if env_oai:
+                candidates.append({**settings, "llm_provider": "openai", "llm_api_key": env_oai})
+            if env_ant:
+                candidates.append({**settings, "llm_provider": "anthropic", "llm_api_key": env_ant})
+            for cand in candidates:
+                txt, _ = call_external_llm(cand, system_prompt, history, user_message, image_data_url)
+                if txt:
+                    return txt, None
+            return None, None
         else:
-            candidates = []
             if env_gem:
                 candidates.append({**settings, "llm_provider": "gemini", "llm_api_key": env_gem})
             if env_groq:
@@ -1165,14 +1182,43 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
                 candidates.append({**settings, "llm_provider": "openai", "llm_api_key": env_oai})
             if env_or:
                 candidates.append({**settings, "llm_provider": "openai_compatible", "llm_api_key": env_or, "llm_model": "meta-llama/llama-3.3-70b-instruct:free", "ollama_url": "https://openrouter.ai/api/v1/chat/completions"})
+            if env_ant:
+                candidates.append({**settings, "llm_provider": "anthropic", "llm_api_key": env_ant})
             for cand in candidates:
                 txt, _ = call_external_llm(cand, system_prompt, history, user_message, "")
                 if txt:
                     return txt, None
 
+            t_pub_start = time.time()
             ai_text = _call_pollinations_ai(system_prompt, history, user_message)
             if ai_text:
                 return ai_text, None
+
+            # Secondary public endpoint rotation only if Pollinations returned rapidly (<2.2s)
+            global _LLM7_NEXT_OK
+            with _POLLINATIONS_LOCK:
+                l7_ok = time.time() >= _LLM7_NEXT_OK
+            if l7_ok and (time.time() - t_pub_start) < 2.2:
+                try:
+                    msgs = [{"role": "system", "content": system_prompt[:2500]}, {"role": "user", "content": user_message}]
+                    req7 = urllib.request.Request(
+                        "https://api.llm7.io/v1/chat/completions",
+                        data=json.dumps({"model": "default", "messages": msgs}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "User-Agent": "FurryFriendPetCare/2.0"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req7, timeout=2.5) as r7:
+                        d7 = json.loads(r7.read().decode("utf-8"))
+                    txt7 = (d7.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
+                    if len(txt7) >= 40:
+                        return txt7, None
+                except urllib.error.HTTPError as he7:
+                    if he7.code in (401, 402, 429, 503):
+                        with _POLLINATIONS_LOCK:
+                            _LLM7_NEXT_OK = time.time() + 120.0
+                except Exception:
+                    with _POLLINATIONS_LOCK:
+                        _LLM7_NEXT_OK = time.time() + 60.0
             return None, None
 
     img_mime = ""
@@ -1361,14 +1407,23 @@ def generate_builtin_clinical_response(
     # 1. Emergency Red Flag Escalation
     if red_flags:
         flag_names = ", ".join(f["category"] for f in red_flags)
+        fl_low = flag_names.lower()
+        if any(k in fl_low for k in ("fracture", "trauma", "mobility")):
+            first_aid = f"Keep {pet['name']} still, support gently on a towel or flat board, and do **not** try to splint at home or give human painkillers."
+        elif "hemorrhage" in fl_low or "bleed" in fl_low:
+            first_aid = "Press gently and steadily on the bleeding area with clean gauze or cloth on the way to the ER."
+        elif any(k in fl_low for k in ("respiratory", "choking", "hypoxia")):
+            first_aid = f"Keep {pet['name']}'s neck loose, chest upright, and airways cool while heading immediately to oxygen care."
+        else:
+            first_aid = f"Keep {pet['name']} calm and warm; do **not** induce vomiting or give human medications unless a vet instructs you."
         text = (
             f"### 🚨 Urgency Classification: **NOW** (Immediate Emergency Care)\n\n"
             f"**Personalized Assessment for {pet['name']}** ({breed_name} {species_label}, {pet['weight_kg']} kg):\n"
             f"- Critical warning signs detected: **{flag_names}**.\n\n"
             f"**Immediate Emergency Actions:**\n"
             f"- **Go to the nearest 24-hour emergency veterinary hospital right now** using the Emergency Routing panel above.\n"
-            f"- Call ahead while en route so the triage team can prepare oxygen, IV access, or toxicology decontamination.\n"
-            f"- Keep {pet['name']} calm and warm; do **not** induce vomiting or give human medications unless a vet instructs you.\n"
+            f"- Call ahead while en route so the triage team can prepare diagnostics, stabilization, or pain relief.\n"
+            f"- {first_aid}\n"
         )
         if pet.get("medications") and personalize:
             text += f"- Bring {pet['name']}'s active medication list: **{pet['medications']}**.\n"
@@ -1637,6 +1692,17 @@ def generate_builtin_clinical_response(
             care_steps.append(f"**Condition Context:** Watch for flare-ups from *{advisories['conditions']}* during handling.")
         watch_signs.append("Sudden touch aggression, persistent hiding, painful vocalizing, or appetite/bathroom changes.")
 
+    elif any(t in q for t in ("leg", "limb", "wing", "tail", "sprain", "broken", "fractur", "wound", "cut", "bleed", "swollen", "hurt", "injur", "pain", "limp", "hit")) and not direct_answer:
+        urgency = "Now" if any(c in q for c in ("broken", "fractur", "bleed", "hit", "bone", "cannot walk", "can't walk")) else "Soon"
+        direct_answer = (
+            f"**Treat a suspected leg/limb injury or fracture in {pet['name']} ({breed_name}, {pet['weight_kg']} kg) as urgent—restrict movement immediately and get hands-on vet imaging (X-ray) & pain relief.**"
+        )
+        care_steps.append("**Immobilize Gently:** Keep calm, carry using a towel/firm board support if unable to walk, and do **NOT** try to splint or reset a limb at home.")
+        care_steps.append("**Strict Pain Warning:** Never give human painkillers (ibuprofen, Tylenol/acetaminophen, naproxen)—they are toxic to pets; only a vet should prescribe pain relief.")
+        if advisories["conditions"]:
+            care_steps.append(f"**Medical History Check:** Inform the vet about *{advisories['conditions']}* before sedation or pain meds.")
+        watch_signs.append("Bone visible/angled deformity, pale/white gums, non-weight-bearing pain, bleeding, or heavy panting.")
+
     elif any(w in q for w in ["ear", "itch", "scratch", "skin", "rash", "allerg", "paw", "lick"]) and not direct_answer:
         direct_answer = f"**{pet['name']}'s itching or ear discomfort usually stems from allergies, yeast/bacterial buildup, or parasites.**"
         care_steps.append("**Gentle Care:** Wipe paws/folds with a plain damp cloth, keep ears dry, and avoid scented shampoos.")
@@ -1714,10 +1780,11 @@ def generate_builtin_clinical_response(
         watch_signs.append("Appetite drop, stool/urine changes, breathing effort, or unusual lethargy >24h.")
 
     else:
-        if articles:
-            direct_answer = f"**Care Guide for {pet['name']} ({breed_name} {species_label}):** {articles[0]['summary']}"
+        matched_art = next((a for a in articles if any(t in q for t in a.get("topics", []))), None)
+        if matched_art:
+            direct_answer = f"**Care Guide for {pet['name']} ({breed_name} {species_label}):** {matched_art['summary']}"
         else:
-            direct_answer = f"**For {pet['name']} ({breed_name} {species_label}, {pet['weight_kg']} kg):** consistent preventive care, species-matched nutrition, and daily habit checks keep risks low."
+            direct_answer = f"**For {pet['name']} ({breed_name} {species_label}, {pet['weight_kg']} kg):** keep routine habits steady and monitor closely for any sudden changes—feel free to share exact symptoms or add a free Gemini/Groq API key in **LLM Settings** for open-ended online AI Q&A."
         if advisories["diet_alert"]:
             care_steps.append(advisories["diet_alert"])
         care_steps.append(f"**Breed Watch ({breed_name}):** Monitor *{breed_info.get('watchouts') or 'dental, weight & wellness'}*; grooming: *{breed_info.get('grooming', 'standard')}*.")
@@ -2138,6 +2205,7 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             self._send_json({
                 "reply": reply_text,
                 "urgency": urgency,
+                "engine_used": "Online LLM" if llm_reply else "Clinical Engine",
                 "sources": sources,
                 "red_flags": red_flags,
                 "image_analysis": image_analysis,

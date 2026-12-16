@@ -194,7 +194,22 @@ RED_FLAG_KEYWORDS = [
     ("unresponsive", "Unresponsive State"),
     ("heatstroke", "Heatstroke / Hyperthermia"),
     ("hit by car", "Major Trauma"),
+    ("car hit", "Major Trauma"),
+    ("fell from", "Fall Trauma"),
+    ("crushed", "Crush Trauma"),
     ("broken bone", "Fracture / Trauma"),
+    ("broken leg", "Fracture / Severe Limb Trauma"),
+    ("leg broken", "Fracture / Severe Limb Trauma"),
+    ("leg was broken", "Fracture / Severe Limb Trauma"),
+    ("broken paw", "Fracture / Paw Trauma"),
+    ("broken wing", "Avian Fracture / Wing Trauma"),
+    ("broken tail", "Spinal / Tail Fracture Trauma"),
+    ("fracture", "Suspected Fracture / Trauma"),
+    ("unable to stand", "Severe Mobility / Neurological Emergency"),
+    ("cannot stand", "Severe Mobility / Neurological Emergency"),
+    ("can't walk", "Severe Mobility / Fracture Emergency"),
+    ("cannot walk", "Severe Mobility / Fracture Emergency"),
+    ("won't stop bleeding", "Severe Hemorrhage"),
     ("egg bound", "Egg Binding (Avian/Reptile Emergency)"),
     ("not eating or pooping", "Suspected GI Stasis (Critical in Rabbits/Small Mammals)"),
     ("wet tail", "Proliferative Ileitis / Wet Tail (Hamster Emergency)"),
@@ -306,6 +321,14 @@ VET_KNOWLEDGE_ARTICLES = [
         "source_title": "Visual Observation & Photo Pre-Screen Guide",
         "topics": ["skin", "rash", "coat", "eye", "ear", "paw", "teeth", "stool", "photo", "image"],
         "summary": "Photo checks provide preliminary visual observations (redness, symmetry, discharge, tartar, stool consistency) and cannot replace physical exams, cytology, or lab tests. Always capture bright, in-focus close-ups plus a wider context shot."
+    },
+    {
+        "id": "kb_trauma_injury",
+        "species": ["all"],
+        "source_type": "Vet-Reviewed Article",
+        "source_title": "Emergency Fracture, Limb Injury & Pain Triage Guide",
+        "topics": ["broken", "leg", "fracture", "limp", "sprain", "paw", "wing", "wound", "cut", "bleed", "swollen", "hurt", "injury", "fall", "pain"],
+        "summary": "Suspected fractures, broken legs, non-weight-bearing limping, or deep wounds require immediate immobilization and 24-hour ER vet evaluation. Support the pet gently on a towel/board, keep warm, never attempt home splinting or give human painkillers (ibuprofen/acetaminophen)."
     }
 ]
 
