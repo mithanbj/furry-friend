@@ -60,6 +60,14 @@ _STATIC_CACHE: dict[str, tuple[int, int, bytes, bytes]] = {}
 _STATIC_CACHE_LOCK = threading.Lock()
 _LAN_URLS_CACHE: dict[int, list[str]] = {}
 _DB_DIR_CREATED = False
+_TOXIN_INDEX: list[tuple[dict, set[str], str]] = [
+    (
+        item,
+        set(item["species"]),
+        " ".join([item["name"], " ".join(item["aliases"]), item["mechanism"], item["symptoms"]]).lower(),
+    )
+    for item in TOXIC_SUBSTANCES
+]
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -2734,18 +2742,12 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             q = (qs.get("q", [""])[0] or "").strip().lower()
             sp = (qs.get("species", [""])[0] or "").strip().lower()
-            matches = []
-            for item in TOXIC_SUBSTANCES:
-                if sp and sp != "all" and sp not in item["species"]:
-                    continue
-                hay = " ".join([
-                    item["name"],
-                    " ".join(item["aliases"]),
-                    item["mechanism"],
-                    item["symptoms"],
-                ]).lower()
-                if not q or q in hay:
-                    matches.append(item)
+            check_sp = bool(sp and sp != "all")
+            matches = [
+                item
+                for item, sp_set, hay in _TOXIN_INDEX
+                if (not check_sp or sp in sp_set) and (not q or q in hay)
+            ]
             self._send_json({"toxins": matches})
             return
 

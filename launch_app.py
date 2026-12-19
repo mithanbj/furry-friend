@@ -29,8 +29,11 @@ def find_available_port(preferred: int = 8080, host: str = "0.0.0.0") -> int:
     return preferred
 
 
-def open_app_window(url: str) -> None:
+def open_app_window(url: str, as_tab: bool = False) -> None:
     time.sleep(0.9)
+    if as_tab:
+        webbrowser.open_new_tab(url)
+        return
     system = platform.system().lower()
     if system == "windows":
         for browser in ("msedge", "chrome"):
@@ -68,10 +71,11 @@ if __name__ == "__main__":
     parser.add_argument("--host", default=os.environ.get("HOST", "0.0.0.0"), help="Host interface to bind (default 0.0.0.0)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")), help="Port to listen on (default 8080)")
     parser.add_argument("--no-browser", action="store_true", help="Start server without opening a browser window")
+    parser.add_argument("--tab", action="store_true", help="Open directly in default browser tab instead of standalone app window")
     args = parser.parse_args()
 
     chosen_port = find_available_port(args.port, args.host)
     local_url = f"http://127.0.0.1:{chosen_port}"
     if not args.no_browser:
-        threading.Thread(target=open_app_window, args=(local_url,), daemon=True).start()
+        threading.Thread(target=open_app_window, args=(local_url, args.tab), daemon=True).start()
     run_server(host=args.host, port=chosen_port)

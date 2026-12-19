@@ -1,4 +1,4 @@
-const CACHE_NAME = 'furry-friend-3d-v5';
+const CACHE_NAME = 'furry-friend-3d-v6';
 const ASSETS = ['/', '/index.html', '/css/styles.css', '/js/pet-icons.js', '/js/pet-3d.js', '/js/app.js', '/manifest.json', '/app-icon.svg'];
 const STATIC_EXT_RE = /\.(css|js|svg|json|png|jpg|jpeg|webp)$/i;
 
