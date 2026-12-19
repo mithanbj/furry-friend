@@ -118,7 +118,7 @@
       engine.init('pet3dCanvas', 'hero3dStage', 'hero3dViewportWindow');
       engine.setTheme(document.documentElement.dataset.theme === 'dark');
       const curPet = getActivePet();
-      if (curPet) engine.setSpecies(curPet.species);
+      if (curPet) engine.setPet(curPet.species, curPet.breed);
     }
 
     const spinBtn = $('#btn3dSpin');
@@ -358,6 +358,10 @@
     state.activeTab = tabName;
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabName));
     $$('.tab-view').forEach((v) => v.classList.toggle('active', v.id === `tab-${tabName}`));
+    if (tabName !== 'profiles') {
+      const active = getActivePet();
+      if (active) window.Pet3DEngine?.setPet(active.species, active.breed);
+    }
     if (state.dirtyTabs[tabName]) {
       renderTab(tabName);
     }
@@ -650,6 +654,7 @@
     const healthTxt = $('#topbarHealthText');
     if (!pet) {
       applyPetPalette('dog');
+      window.Pet3DEngine?.setPet('dog', 'golden_retriever');
       $('#topbarPetIcon').innerHTML = PetIcons.render('dog', 'golden_retriever', 52);
       $('#topbarPetName').textContent = 'Create Your First Pet';
       $('#topbarPetBadge').textContent = 'No Pet Selected';
@@ -658,6 +663,7 @@
       return;
     }
     applyPetPalette(pet.species);
+    window.Pet3DEngine?.setPet(pet.species, pet.breed);
     const bucket = getActivePetBucket();
     const hs = computePetHealthStatus(pet, bucket);
     if (healthChip && healthTxt) {
@@ -1299,10 +1305,12 @@
     renderSpeciesGrid('#formSpeciesGrid', state.formSpecies, (sp) => {
       state.formSpecies = sp;
       state.formBreed = state.catalog[sp]?.breeds[0]?.id || '';
+      window.Pet3DEngine?.setPet(state.formSpecies, state.formBreed);
       renderProfilesTab();
     });
     renderBreedGrid('#formBreedGrid', state.formSpecies, state.formBreed, (brId) => {
       state.formBreed = brId;
+      window.Pet3DEngine?.setPet(state.formSpecies, state.formBreed);
       renderProfilesTab();
     });
     updateWeightSanityHint();
@@ -1319,6 +1327,7 @@
     if (!exBreeds.some((b) => b.id === state._explorerBreed)) {
       state._explorerBreed = exBreeds[0]?.id || '';
     }
+    window.Pet3DEngine?.setPet(state.explorerSpecies, state._explorerBreed);
     renderBreedGrid('#explorerBreedGrid', state.explorerSpecies, state._explorerBreed, (brId) => {
       state._explorerBreed = brId;
       renderBreedExplorer();
