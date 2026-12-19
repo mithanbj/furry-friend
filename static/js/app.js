@@ -22,6 +22,9 @@
     networkUrls: [],
     imageEngine: '',
     activePetId: null,
+    activeTab: 'chat',
+    dirtyTabs: { chat: true, profiles: true, wellness: true, behavior: true, safety: true },
+    _nutritionLoadedForPet: null,
     explorerSpecies: 'dog',
     formSpecies: 'dog',
     formBreed: 'golden_retriever',
@@ -185,13 +188,25 @@
   }
 
   function switchMainTab(tabName) {
+    state.activeTab = tabName;
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabName));
     $$('.tab-view').forEach((v) => v.classList.toggle('active', v.id === `tab-${tabName}`));
+    if (state.dirtyTabs[tabName]) {
+      renderTab(tabName);
+    }
   }
 
   function switchSubTab(barSel, tabViewSel, subtabId) {
     $$(`${barSel} .subtab-btn`).forEach((b) => b.classList.toggle('active', b.dataset.subtab === subtabId));
     $$(`${tabViewSel} .subtab-panel`).forEach((p) => { p.style.display = p.id === subtabId ? 'block' : 'none'; });
+    if (subtabId === 'w-nutrition') {
+      const pet = getActivePet();
+      if (pet && state._nutritionLoadedForPet !== pet.id) {
+        loadNutritionForActivePet(pet);
+      }
+    } else if (subtabId === 'p-gallery' && state._galleryNeedsRender) {
+      renderBreedExplorer();
+    }
   }
 
   // ---------- Bootstrap, Offline Mirror & Global Render ----------
@@ -388,17 +403,25 @@
     }
   }
 
+  function renderTab(tabName) {
+    if (tabName === 'chat') renderChat();
+    else if (tabName === 'profiles') renderProfilesTab();
+    else if (tabName === 'wellness') renderWellnessTab();
+    else if (tabName === 'behavior') renderBehaviorTab();
+    else if (tabName === 'safety') renderSafetyTab();
+    state.dirtyTabs[tabName] = false;
+  }
+
   function renderAll() {
     renderAuthStatus();
     renderSidebarPets();
     renderTopbar();
     renderDashboardStrip();
     renderLlmStatus();
-    renderChat();
-    renderProfilesTab();
-    renderWellnessTab();
-    renderBehaviorTab();
-    renderSafetyTab();
+    state.dirtyTabs = { chat: true, profiles: true, wellness: true, behavior: true, safety: true };
+    state._nutritionLoadedForPet = null;
+    state._galleryNeedsRender = true;
+    renderTab(state.activeTab || 'chat');
   }
 
   // ---------- Top Dock & Active Pet Hero ----------
@@ -688,7 +711,7 @@
         : '';
       const hasSavedKey = Boolean(state.settings.llm_api_key_masked);
       const imgHtml = m.image_preview
-        ? `<div style="margin-bottom:8px;"><img src="${m.image_preview}" alt="Uploaded check" style="max-width:210px; border-radius:12px; border:1.5px solid rgba(255,255,255,0.85);" /><div style="font-size:0.72rem; opacity:0.85; margin-top:2px;">Area: ${escapeHtml(m.body_area || 'general')}</div></div>`
+        ? `<div style="margin-bottom:8px;"><img src="${m.image_preview}" alt="Uploaded check" loading="lazy" decoding="async" style="max-width:210px; border-radius:12px; border:1.5px solid rgba(255,255,255,0.85);" /><div style="font-size:0.72rem; opacity:0.85; margin-top:2px;">Area: ${escapeHtml(m.body_area || 'general')}</div></div>`
         : '';
       const brName = pet ? getBreedObj(pet.species, pet.breed).name : '';
       const personaHtml = !isUser && pet
@@ -1103,29 +1126,12 @@
       if (pet) populatePetForm(pet);
     }));
 
-    renderSpeciesGrid('#explorerSpeciesGrid', state.explorerSpecies, (sp) => {
-      state.explorerSpecies = sp;
-      renderProfilesTab();
-    });
-    const exBreeds = state.catalog[state.explorerSpecies]?.breeds || [];
-    if (!exBreeds.some((b) => b.id === state._explorerBreed)) {
-      state._explorerBreed = exBreeds[0]?.id || '';
+    const galOpen = $('#p-gallery')?.style.display === 'block';
+    if (galOpen) {
+      renderBreedExplorer();
+    } else {
+      state._galleryNeedsRender = true;
     }
-    renderBreedGrid('#explorerBreedGrid', state.explorerSpecies, state._explorerBreed, (brId) => {
-      state._explorerBreed = brId;
-      renderProfilesTab();
-    });
-    const exBr = getBreedObj(state.explorerSpecies, state._explorerBreed);
-    $('#explorerBreedDetail').innerHTML = `
-      <div style="display:flex; gap:12px; align-items:center;">
-        ${PetIcons.render(state.explorerSpecies, state._explorerBreed, 52)}
-        <div>
-          <strong>${escapeHtml(exBr.name)}</strong> (${escapeHtml(state.catalog[state.explorerSpecies]?.label || '')})<br/>
-          <span style="color:var(--ink-secondary);">Size: ${escapeHtml(exBr.size)} • Energy: ${escapeHtml(exBr.energy)} • Grooming: ${escapeHtml(exBr.grooming)}</span><br/>
-          <span style="color:var(--ink-muted);">Key Watchouts: ${escapeHtml(exBr.watchouts)}</span>
-        </div>
-      </div>
-    `;
 
     renderSpeciesGrid('#formSpeciesGrid', state.formSpecies, (sp) => {
       state.formSpecies = sp;
@@ -1138,6 +1144,33 @@
     });
     updateWeightSanityHint();
     updateWizardSummaries();
+  }
+
+  function renderBreedExplorer() {
+    state._galleryNeedsRender = false;
+    renderSpeciesGrid('#explorerSpeciesGrid', state.explorerSpecies, (sp) => {
+      state.explorerSpecies = sp;
+      renderBreedExplorer();
+    });
+    const exBreeds = state.catalog[state.explorerSpecies]?.breeds || [];
+    if (!exBreeds.some((b) => b.id === state._explorerBreed)) {
+      state._explorerBreed = exBreeds[0]?.id || '';
+    }
+    renderBreedGrid('#explorerBreedGrid', state.explorerSpecies, state._explorerBreed, (brId) => {
+      state._explorerBreed = brId;
+      renderBreedExplorer();
+    });
+    const exBr = getBreedObj(state.explorerSpecies, state._explorerBreed);
+    $('#explorerBreedDetail').innerHTML = `
+      <div style="display:flex; gap:12px; align-items:center;">
+        ${PetIcons.render(state.explorerSpecies, state._explorerBreed, 52)}
+        <div>
+          <strong>${escapeHtml(exBr.name)}</strong> (${escapeHtml(state.catalog[state.explorerSpecies]?.label || '')})<br/>
+          <span style="color:var(--ink-secondary);">Size: ${escapeHtml(exBr.size)} • Energy: ${escapeHtml(exBr.energy)} • Grooming: ${escapeHtml(exBr.grooming)}</span><br/>
+          <span style="color:var(--ink-muted);">Key Watchouts: ${escapeHtml(exBr.watchouts)}</span>
+        </div>
+      </div>
+    `;
   }
 
   function updateWizardSummaries() {
@@ -1361,7 +1394,7 @@
       galBox.innerHTML = photos.length
         ? photos.map((ph) => `
             <div class="photo-gallery-card">
-              <img src="${ph.src}" alt="${escapeHtml(ph.label)}" class="photo-gallery-thumb" />
+              <img src="${ph.src}" alt="${escapeHtml(ph.label)}" loading="lazy" decoding="async" class="photo-gallery-thumb" />
               <div style="margin-top:6px;">
                 <span class="tag tag-mint">${escapeHtml(ph.label)}</span>
                 <div style="font-size:0.78rem; font-weight:600; margin-top:4px;">${escapeHtml(ph.caption)}</div>
@@ -1372,19 +1405,9 @@
         : `<div style="font-size:0.83rem; color:var(--ink-muted);">No photos saved yet. Upload a photo in AI Care Chat or attach an image above to track healing visually.</div>`;
     }
 
-    try {
-      const nut = await api('/api/nutrition', { method: 'POST', body: JSON.stringify({ pet_id: pet.id }) });
-      $('#nutritionOutput').innerHTML = `
-        <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
-          ${PetIcons.render(pet.species, pet.breed, 42)}
-          <div><strong>${escapeHtml(pet.name)}'s Tailored Nutrition Plan</strong><br/>
-          <span style="font-size:0.77rem; color:var(--ink-muted);">${pet.weight_kg} kg • ${pet.age_stage} • ${escapeHtml(pet.activity_level)}</span></div>
-        </div>
-        <p style="margin:0 0 8px;"><strong>Daily Feeding Target:</strong> ${escapeHtml(nut.summary)}</p>
-        <p style="margin:0 0 8px; color:#be123c;"><strong>Toxic / Avoid List:</strong> ${escapeHtml(nut.avoid_toxins)}</p>
-        ${nut.condition_notes?.length ? `<p style="margin:0;"><strong>Condition &amp; Allergy Adjustments:</strong> ${escapeHtml(nut.condition_notes.join(' '))}</p>` : ''}
-      `;
-    } catch (_) {}
+    if ($('#w-nutrition')?.style.display === 'block') {
+      await loadNutritionForActivePet(pet);
+    }
 
     $('#postVisitList').innerHTML = state.postVisitProtocols.map((pv) => `
       <div class="timeline-item" style="flex-direction:column;">
@@ -1418,6 +1441,25 @@
     }));
 
     renderExpensesTab(pet, bucket);
+  }
+
+  async function loadNutritionForActivePet(pet) {
+    const out = $('#nutritionOutput');
+    if (!pet || !out) return;
+    try {
+      const nut = await api('/api/nutrition', { method: 'POST', body: JSON.stringify({ pet_id: pet.id }) });
+      state._nutritionLoadedForPet = pet.id;
+      out.innerHTML = `
+        <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
+          ${PetIcons.render(pet.species, pet.breed, 42)}
+          <div><strong>${escapeHtml(pet.name)}'s Tailored Nutrition Plan</strong><br/>
+          <span style="font-size:0.77rem; color:var(--ink-muted);">${pet.weight_kg} kg • ${pet.age_stage} • ${escapeHtml(pet.activity_level)}</span></div>
+        </div>
+        <p style="margin:0 0 8px;"><strong>Daily Feeding Target:</strong> ${escapeHtml(nut.summary)}</p>
+        <p style="margin:0 0 8px; color:#be123c;"><strong>Toxic / Avoid List:</strong> ${escapeHtml(nut.avoid_toxins)}</p>
+        ${nut.condition_notes?.length ? `<p style="margin:0;"><strong>Condition &amp; Allergy Adjustments:</strong> ${escapeHtml(nut.condition_notes.join(' '))}</p>` : ''}
+      `;
+    } catch (_) {}
   }
 
   function renderExpensesTab(pet, bucket) {
@@ -2501,7 +2543,7 @@
       showToast('Health record saved');
     });
 
-    $('#btnRecalcNutrition').addEventListener('click', () => renderWellnessTab());
+    $('#btnRecalcNutrition').addEventListener('click', () => loadNutritionForActivePet(getActivePet()));
 
     $('#habitForm').addEventListener('submit', async (e) => {
       e.preventDefault();

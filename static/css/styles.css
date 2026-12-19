@@ -3189,3 +3189,27 @@ h1, h2, h3, h4,
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- Render Performance & Mobile GPU Tuning ---------- */
+.timeline-item,
+.photo-gallery-card,
+.breed-tile,
+.toxin-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+
+@media (max-width: 860px) {
+  .glass-panel {
+    backdrop-filter: blur(16px) saturate(160%);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+  }
+  .glass-card {
+    backdrop-filter: blur(12px) saturate(150%);
+    -webkit-backdrop-filter: blur(12px) saturate(150%);
+  }
+  .liquid-orb {
+    filter: blur(52px);
+    animation: none;
+  }
+}

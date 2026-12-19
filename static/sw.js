@@ -1,4 +1,4 @@
-const CACHE_NAME = 'furry-friend-liquid-v2';
+const CACHE_NAME = 'furry-friend-liquid-v3';
 const ASSETS = ['/', '/index.html', '/css/styles.css', '/js/pet-icons.js', '/js/app.js', '/manifest.json', '/app-icon.svg'];
 
 self.addEventListener('install', (event) => {

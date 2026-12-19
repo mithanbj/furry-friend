@@ -11,6 +11,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import difflib
+import gzip
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -55,6 +56,8 @@ from knowledge_base import (
 
 CONSENT_VERSION = "2026-v1"
 SERVER_BOOT_ID = secrets.token_hex(6)
+_STATIC_CACHE: dict[str, tuple[int, int, bytes, bytes]] = {}
+_STATIC_CACHE_LOCK = threading.Lock()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -356,6 +359,24 @@ def init_db() -> None:
         pet_cols = {row[1] for row in cur.execute("PRAGMA table_info(pets)").fetchall()}
         if "household_id" not in pet_cols:
             cur.execute("ALTER TABLE pets ADD COLUMN household_id INTEGER")
+
+        # Enable WAL + indexes for fast pet-scoped reads and prune expired sessions
+        cur.executescript(
+            """
+            PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=NORMAL;
+            CREATE INDEX IF NOT EXISTS idx_pets_household ON pets(household_id);
+            CREATE INDEX IF NOT EXISTS idx_chat_pet ON chat_messages(pet_id, id);
+            CREATE INDEX IF NOT EXISTS idx_records_pet ON health_records(pet_id, record_date DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_reminders_pet ON reminders(pet_id, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_habits_pet ON habit_logs(pet_id, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_behaviors_pet ON behavior_logs(pet_id, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_handoffs_pet ON vet_handoffs(pet_id, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_expenses_pet ON expenses(pet_id, expense_date DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
+            """
+        )
+        cur.execute("DELETE FROM sessions WHERE expires_at <= ?", (datetime.utcnow().isoformat(),))
 
         # Seed default settings if empty
         defaults = {
@@ -2459,16 +2480,82 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
         # Keep console output clean
         pass
 
+    def _accepts_gzip(self) -> bool:
+        return "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+
     def _send_json(self, data: dict | list, status: int = 200, extra_headers: list[tuple[str, str]] | None = None) -> None:
-        body = json.dumps(data).encode("utf-8")
+        body = json.dumps(data, separators=(",", ":")).encode("utf-8")
+        use_gzip = len(body) >= 512 and self._accepts_gzip()
+        if use_gzip:
+            body = gzip.compress(body, compresslevel=6)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         for hk, hv in (extra_headers or []):
             self.send_header(hk, hv)
         self.end_headers()
         self.wfile.write(body)
+
+    def _serve_static_optimized(self, rel_path: str) -> bool:
+        clean = rel_path.lstrip("/") or "index.html"
+        target = os.path.abspath(os.path.join(STATIC_DIR, clean))
+        static_root = os.path.abspath(STATIC_DIR)
+        if not target.startswith(static_root) or not os.path.isfile(target):
+            return False
+
+        st = os.stat(target)
+        mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000))
+        size = st.st_size
+        etag = f'W/"{mtime_ns}-{size}"'
+
+        inm = (self.headers.get("If-None-Match") or "").strip()
+        if inm == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return True
+
+        ctype, _ = mimetypes.guess_type(target)
+        ctype = ctype or "application/octet-stream"
+        compressible = ctype.startswith("text/") or ctype in (
+            "application/javascript",
+            "text/javascript",
+            "application/json",
+            "image/svg+xml",
+        )
+
+        with _STATIC_CACHE_LOCK:
+            cached = _STATIC_CACHE.get(target)
+            if cached and cached[0] == mtime_ns and cached[1] == size:
+                raw_bytes, gz_bytes = cached[2], cached[3]
+            else:
+                with open(target, "rb") as f:
+                    raw_bytes = f.read()
+                gz_bytes = gzip.compress(raw_bytes, compresslevel=6) if (compressible and len(raw_bytes) >= 512) else b""
+                _STATIC_CACHE[target] = (mtime_ns, size, raw_bytes, gz_bytes)
+
+        use_gzip = bool(gz_bytes) and self._accepts_gzip()
+        out = gz_bytes if use_gzip else raw_bytes
+        cache_hdr = "no-cache" if clean in ("index.html", "sw.js") else "public, max-age=3600"
+
+        self.send_response(200)
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+        else:
+            self.send_header("Content-Type", ctype)
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(out)))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", cache_hdr)
+        self.end_headers()
+        self.wfile.write(out)
+        return True
 
     def _get_session_token(self) -> str:
         raw_cookie = self.headers.get("Cookie", "")
@@ -2716,9 +2803,13 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             })
             return
 
-        # Serve static files; fallback to index.html for clean SPA routing
+        # Serve static files with gzip + ETag caching; fallback to index.html for SPA routing
         if path == "/":
-            self.path = "/index.html"
+            path = "/index.html"
+        if self._serve_static_optimized(path):
+            return
+        if self._serve_static_optimized("/index.html"):
+            return
         return super().do_GET()
 
     def do_POST(self) -> None:
