@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Furry Friend — AI Pet Care, Triage &amp; Wellness</title>
-  <meta name="theme-color" id="themeColorMeta" content="#0D9488" />
+  <meta name="theme-color" id="themeColorMeta" content="#f6f3e8" />
   <script>
     (function () {
       try {
@@ -13,7 +13,7 @@
         if (t === 'dark') {
           document.documentElement.dataset.theme = 'dark';
           var m = document.getElementById('themeColorMeta');
-          if (m) m.content = '#0b1220';
+          if (m) m.content = '#09130e';
         }
       } catch (_) {}
     })();
@@ -22,20 +22,19 @@
   <link rel="icon" type="image/svg+xml" href="/app-icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700;9..144,800&family=Nunito:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
   <div class="cold-start-overlay" id="coldStartOverlay" role="status" aria-live="polite">
     <div class="cold-start-card glass-panel-strong">
-      <div class="paw-loader-wrap" aria-hidden="true">
-        <svg class="paw-loader" viewBox="0 0 64 64" fill="currentColor">
-          <circle class="paw-toe t1" cx="16" cy="24" r="6"/>
-          <circle class="paw-toe t2" cx="27" cy="15" r="6"/>
-          <circle class="paw-toe t3" cx="39" cy="15" r="6"/>
-          <circle class="paw-toe t4" cx="49" cy="24" r="6"/>
-          <path class="paw-pad" d="M32 27c-9 0-16 7-16 14 0 5 4 9 9 9 3 0 5-1 7-1s4 1 7 1c5 0 9-4 9-9 0-7-7-14-16-14z"/>
+      <div class="leaf-loader-wrap" aria-hidden="true">
+        <span class="leaf-loader-emoji">🌿</span>
+        <svg class="leaf-loader" viewBox="0 0 64 64" fill="currentColor">
+          <path d="M52 12C30 12 14 26 14 48c0 2 .3 4 .8 6 2 .5 4 .8 6 .8 22 0 36-16 36-38 0-1.6-.2-3.2-.5-4.8-1.4-.2-2.8-.3-4.3-.3z"/>
+          <path d="M14 52c8-10 18-20 32-30" fill="none" stroke="var(--base)" stroke-width="3" stroke-linecap="round"/>
         </svg>
+        <span class="leaf-loader-emoji leaf-alt">🍃</span>
       </div>
       <h2 class="cold-start-title">Connecting to Furry Friend</h2>
       <p class="cold-start-sub" id="coldStartStatus">Loading clinical engine &amp; pet profiles…</p>
@@ -48,12 +47,25 @@
     </div>
   </div>
 
-  <!-- Living Light Liquid Glass Aurora Backdrop -->
-  <div class="liquid-backdrop" aria-hidden="true">
-    <div class="liquid-orb orb-1"></div>
-    <div class="liquid-orb orb-2"></div>
-    <div class="liquid-orb orb-3"></div>
-    <div class="liquid-orb orb-4"></div>
+  <!-- Natural Earthy Animated Backdrop -->
+  <div class="nature-backdrop" aria-hidden="true">
+    <div class="nature-blob blob-sage"></div>
+    <div class="nature-blob blob-sand"></div>
+    <div class="nature-blob blob-mist"></div>
+    <div class="sun-rays"></div>
+    <div class="rolling-hills">
+      <svg class="hill-layer hill-back" viewBox="0 0 1440 320" preserveAspectRatio="none">
+        <path d="M0,192 C240,110 480,250 760,165 C1040,80 1240,185 1440,140 L1440,320 L0,320 Z"/>
+      </svg>
+      <svg class="hill-layer hill-mid" viewBox="0 0 1440 320" preserveAspectRatio="none">
+        <path d="M0,224 C290,145 520,275 820,200 C1100,130 1290,235 1440,188 L1440,320 L0,320 Z"/>
+      </svg>
+      <svg class="hill-layer hill-front" viewBox="0 0 1440 320" preserveAspectRatio="none">
+        <path d="M0,256 C260,210 560,295 880,235 C1150,185 1320,270 1440,238 L1440,320 L0,320 Z"/>
+      </svg>
+    </div>
+    <div class="leaf-layer" id="leafLayer"></div>
+    <div class="firefly-layer" id="fireflyLayer"></div>
   </div>
 
   <div class="app-shell">
@@ -63,7 +75,7 @@
         <img src="/app-icon.svg" alt="Furry Friend" class="brand-logo" />
         <div>
           <div class="brand-title">Furry Friend</div>
-          <div class="brand-sub">Liquid Vet AI &amp; Care</div>
+          <div class="brand-sub">Botanical Vet AI &amp; Care</div>
         </div>
       </div>
 
@@ -104,11 +116,13 @@
       <!-- Active Pet Focus Strip -->
       <header class="topbar glass-panel">
         <div class="active-pet-banner">
-          <div class="active-pet-avatar" id="topbarPetIcon"></div>
+          <div class="hero-ring-spin">
+            <div class="active-pet-avatar hero-ring-inner" id="topbarPetIcon"></div>
+          </div>
           <div style="min-width:0;">
             <div class="topbar-title-row">
               <strong id="topbarPetName" class="topbar-pet-name">
-                <svg class="ui-ico paw-inline-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="7" cy="9" r="2"/><circle cx="10.5" cy="6.2" r="2"/><circle cx="14.5" cy="6.2" r="2"/><circle cx="18" cy="9" r="2"/><path d="M12.5 11.5c-3 0-5.5 2.4-5.5 5 0 1.8 1.5 3.2 3.2 3.2 1 0 1.7-.4 2.3-.4s1.3.4 2.3.4c1.7 0 3.2-1.4 3.2-3.2 0-2.6-2.5-5-5.5-5z"/></svg>
+                <span class="leaf-inline-ico" aria-hidden="true">🌿</span>
                 Preparing pet profile…
               </strong>
               <span class="tag" id="topbarPetBadge">Species</span>
@@ -135,8 +149,8 @@
             <span class="status-dot"></span>
             <span id="llmStatusLabel">LLM: Active AI</span>
           </button>
-          <button class="btn-glass btn-sm" id="btnEmergencyQuick">
-            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#e11d48" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <button class="btn-glass btn-sm er-24h-btn" id="btnEmergencyQuick">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             24/7 ER Routing
           </button>
           <button class="btn-primary btn-sm" id="btnHumanOverride">
@@ -149,8 +163,8 @@
       <!-- Compact Disclaimer & Mobile Switcher -->
       <div class="disclaimer-strip">
         <span class="disclaimer-text">
-          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          General veterinary education only — cannot diagnose or prescribe.
+          <span aria-hidden="true">🍃</span>
+          General vet education only, cannot diagnose or prescribe.
         </span>
         <span style="display:flex; gap:8px; align-items:center;">
           <select class="glass-select mobile-pet-select" id="mobilePetSelect" aria-label="Switch active pet"></select>
@@ -168,7 +182,7 @@
             <p id="emergencyBannerDetail" class="er-detail"></p>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn-danger btn-sm" id="btnBannerFindEr" type="button">
+            <button class="btn-danger btn-sm er-24h-btn" id="btnBannerFindEr" type="button">
               <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
               Locate Nearby 24h ER (GPS)
             </button>
@@ -192,19 +206,19 @@
             </div>
             <div class="quick-tools-row">
               <button class="btn-glass btn-sm" id="btnOpenTriageSide">
-                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
                 Triage
               </button>
               <button class="btn-glass btn-sm" id="btnOpenToxinModal" type="button">
-                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#e11d48" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#b4693a" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                 Toxin Check
               </button>
               <button class="btn-glass btn-sm" id="btnOpenHandoffSide">
-                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
                 Vet Handoff
               </button>
               <button class="btn-glass btn-sm" id="btnGotoHabitsSide">
-                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                 Log Habit
               </button>
               <span class="tag tag-rose" title="Auto-escalates breathing distress, seizures, bleeding, fractures, poisoning, bloat, urinary block, or rabbit GI stasis.">Auto-ER Guard</span>
@@ -247,7 +261,7 @@
             <div class="chat-box-header">
               <div style="display:flex; align-items:center; gap:8px;">
                 <strong style="font-size:0.95rem; display:inline-flex; align-items:center; gap:6px;">
-                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                   AI Care Chat
                 </strong>
                 <span class="tag tag-mint" id="webGroundedBadge">Active AI</span>
@@ -724,19 +738,23 @@
           <div class="expense-summary-grid" id="expenseSummaryGrid">
             <div class="glass-card expense-stat-card">
               <div class="dash-card-label">Total Care Spend</div>
-              <div class="expense-stat-val" id="expTotalSpend">$0.00</div>
+              <div class="expense-stat-val stat-count" id="expTotalSpend">$0.00</div>
+              <div class="stat-progress"><div class="stat-progress-fill" id="expSpendBar" style="width:35%;"></div></div>
             </div>
             <div class="glass-card expense-stat-card">
               <div class="dash-card-label">Reimbursed</div>
-              <div class="expense-stat-val" id="expTotalReimbursed" style="color:#047857;">$0.00</div>
+              <div class="expense-stat-val stat-count" id="expTotalReimbursed">$0.00</div>
+              <div class="stat-progress"><div class="stat-progress-fill" id="expReimbBar" style="width:20%;"></div></div>
             </div>
             <div class="glass-card expense-stat-card">
               <div class="dash-card-label">Net Out-of-Pocket</div>
-              <div class="expense-stat-val" id="expNetSpend">$0.00</div>
+              <div class="expense-stat-val stat-count" id="expNetSpend">$0.00</div>
+              <div class="stat-progress"><div class="stat-progress-fill" id="expNetBar" style="width:25%;"></div></div>
             </div>
             <div class="glass-card expense-stat-card">
               <div class="dash-card-label">Insurance Policy</div>
-              <div class="expense-stat-val" id="expPolicyBadge" style="font-size:0.92rem;">Not configured</div>
+              <div class="expense-stat-val" id="expPolicyBadge" style="font-size:0.95rem;">Not configured</div>
+              <div class="stat-progress"><div class="stat-progress-fill" id="expPolicyBar" style="width:0%;"></div></div>
             </div>
           </div>
 
@@ -980,7 +998,7 @@
           <div class="glass-panel section-card">
             <div class="section-header">
               <h3 class="section-title">24-Hour Emergency Clinics &amp; Hotlines</h3>
-              <button class="btn-danger btn-sm" id="btnFindNearbyEr" type="button">Use My GPS Location</button>
+              <button class="btn-danger btn-sm er-24h-btn" id="btnFindNearbyEr" type="button">Use My GPS Location</button>
             </div>
             <div class="er-search-bar">
               <input class="glass-input" id="erLocationInput" placeholder="Or enter city / ZIP code (e.g. Seattle, WA or 94107)..." />

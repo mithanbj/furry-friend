@@ -62,7 +62,7 @@
     const next = theme === 'dark' ? 'dark' : 'light';
     document.documentElement.dataset.theme = next;
     const meta = $('#themeColorMeta');
-    if (meta) meta.content = next === 'dark' ? '#0b1220' : '#0D9488';
+    if (meta) meta.content = next === 'dark' ? '#09130e' : '#f6f3e8';
     const btn = $('#btnThemeToggle');
     const lbl = $('#themeToggleLabel');
     if (btn) btn.setAttribute('aria-pressed', String(next === 'dark'));
@@ -82,6 +82,88 @@
       const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
       applyTheme(current === 'dark' ? 'light' : 'dark', true);
     });
+  }
+
+  const PET_PALETTES = {
+    dog:          { accent: '#52796f', leaves: ['#6f9a68', '#a3b86c', '#d4a24c'] },
+    cat:          { accent: '#b4693a', leaves: ['#c9843f', '#d9a15c', '#a65e2e'] },
+    rabbit:       { accent: '#a05a78', leaves: ['#c98aa5', '#9bb88a', '#e3b7c8'] },
+    small_mammal: { accent: '#a05a78', leaves: ['#c98aa5', '#9bb88a', '#e3b7c8'] },
+    fish:         { accent: '#2f7f86', leaves: ['#4a9aa0', '#7fb7a2', '#8bb6d6'] },
+    bird:         { accent: '#2f7f86', leaves: ['#4a9aa0', '#7fb7a2', '#8bb6d6'] },
+    reptile:      { accent: '#2f7f86', leaves: ['#4a9aa0', '#7fb7a2', '#8bb6d6'] },
+  };
+
+  function applyPetPalette(species) {
+    const pal = PET_PALETTES[species] || PET_PALETTES.dog;
+    const root = document.documentElement.style;
+    root.setProperty('--accent', pal.accent);
+    root.setProperty('--leaf-1', pal.leaves[0]);
+    root.setProperty('--leaf-2', pal.leaves[1]);
+    root.setProperty('--leaf-3', pal.leaves[2]);
+  }
+
+  function initNatureParticles() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const leafLayer = $('#leafLayer');
+    const fireflyLayer = $('#fireflyLayer');
+    const leafShapes = [
+      '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 4C11 4 5 9 5 17c0 1 .2 2 .5 2.8.8.3 1.8.5 2.8.5 8 0 13-6 13-14 0-.7-.1-1.5-.3-2.3-.7-.1-1.3 0-2 0z"/></svg>',
+      '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C7.5 6.5 6 11.5 6 15.5A6 6 0 0 0 12 21.5 6 6 0 0 0 18 15.5C18 11.5 16.5 6.5 12 2z"/></svg>',
+    ];
+    if (leafLayer && !leafLayer.childElementCount) {
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < 14; i++) {
+        const el = document.createElement('div');
+        el.className = 'falling-leaf';
+        el.innerHTML = leafShapes[i % 2];
+        const sz = 14 + Math.round(Math.random() * 12);
+        const dur = (16 + Math.random() * 16).toFixed(1);
+        const delay = (-Math.random() * 24).toFixed(1);
+        const x = (Math.random() * 96).toFixed(1);
+        const sway = ((Math.random() > 0.5 ? 1 : -1) * (24 + Math.random() * 38)).toFixed(0);
+        const rot = ((Math.random() > 0.5 ? 1 : -1) * (220 + Math.random() * 220)).toFixed(0);
+        const op = (0.42 + Math.random() * 0.34).toFixed(2);
+        el.style.cssText = `--x:${x}%;--sz:${sz}px;--dur:${dur}s;--delay:${delay}s;--sway:${sway}px;--rot:${rot}deg;--op:${op};--leaf-col:var(--leaf-${(i % 3) + 1});`;
+        frag.appendChild(el);
+      }
+      leafLayer.appendChild(frag);
+    }
+    if (fireflyLayer && !fireflyLayer.childElementCount) {
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < 18; i++) {
+        const dot = document.createElement('span');
+        dot.className = 'firefly';
+        const fx = (4 + Math.random() * 92).toFixed(1);
+        const fy = (12 + Math.random() * 80).toFixed(1);
+        const fsz = (4 + Math.random() * 4).toFixed(1);
+        const fdur = (9 + Math.random() * 10).toFixed(1);
+        const fdelay = (-Math.random() * 12).toFixed(1);
+        const fdx = ((Math.random() > 0.5 ? 1 : -1) * (14 + Math.random() * 28)).toFixed(0);
+        const fdy = ((Math.random() > 0.5 ? 1 : -1) * (14 + Math.random() * 28)).toFixed(0);
+        dot.style.cssText = `--fx:${fx}%;--fy:${fy}%;--fsz:${fsz}px;--fdur:${fdur}s;--fdelay:${fdelay}s;--fdx:${fdx}px;--fdy:${fdy}px;`;
+        frag.appendChild(dot);
+      }
+      fireflyLayer.appendChild(frag);
+    }
+  }
+
+  function animateCountUp(el, targetNum, prefix = '$', decimals = 2) {
+    if (!el) return;
+    const end = Number(targetNum || 0);
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.textContent = `${prefix}${end.toFixed(decimals)}`;
+      return;
+    }
+    const dur = 520;
+    const start = performance.now();
+    const tick = (now) => {
+      const p = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = `${prefix}${(end * eased).toFixed(decimals)}`;
+      if (p < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   }
 
   function showToast(msg) {
@@ -376,14 +458,14 @@
       }).join(' ');
       $('#dashWeightSpark').innerHTML = `
         <svg width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}" aria-hidden="true">
-          <polyline fill="none" stroke="#0d9488" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${pts}"/>
+          <polyline fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${pts}"/>
         </svg>`;
     } else {
       $('#dashWeightSub').textContent = 'Baseline • tap to log check';
       $('#dashWeightSpark').innerHTML = `
         <svg width="68" height="22" viewBox="0 0 68 22" aria-hidden="true">
-          <line x1="4" y1="12" x2="64" y2="12" stroke="#0d9488" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round"/>
-          <circle cx="34" cy="12" r="3" fill="#f07157"/>
+          <line x1="4" y1="12" x2="64" y2="12" stroke="var(--accent)" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round"/>
+          <circle cx="34" cy="12" r="3" fill="var(--leaf-3)"/>
         </svg>`;
     }
 
@@ -489,6 +571,7 @@
     const healthChip = $('#topbarHealthChip');
     const healthTxt = $('#topbarHealthText');
     if (!pet) {
+      applyPetPalette('dog');
       $('#topbarPetIcon').innerHTML = PetIcons.render('dog', 'golden_retriever', 52);
       $('#topbarPetName').textContent = 'Create Your First Pet';
       $('#topbarPetBadge').textContent = 'No Pet Selected';
@@ -496,6 +579,7 @@
       if (healthChip) healthChip.style.display = 'none';
       return;
     }
+    applyPetPalette(pet.species);
     const bucket = getActivePetBucket();
     const hs = computePetHealthStatus(pet, bucket);
     if (healthChip && healthTxt) {
@@ -1355,7 +1439,7 @@
               ${rec.notes ? `<div style="font-size:0.82rem; margin-top:4px;">${escapeHtml(rec.notes)}</div>` : ''}
               ${rec.attachment_data && rec.attachment_data.startsWith('data:image')
                 ? `<img src="${rec.attachment_data}" alt="Record attachment" style="margin-top:8px; max-width:160px; border-radius:10px;" />`
-                : (rec.attachment_name ? `<div style="font-size:0.75rem; color:#0284c7; margin-top:4px;">${ICO.clip} ${escapeHtml(rec.attachment_name)}</div>` : '')}
+                : (rec.attachment_name ? `<div style="font-size:0.75rem; color:var(--accent); margin-top:4px;">${ICO.clip} ${escapeHtml(rec.attachment_name)}</div>` : '')}
             </div>
             <button class="btn-glass btn-sm" data-rec-del="${rec.id}" aria-label="Delete record">✕</button>
           </div>
@@ -1469,9 +1553,13 @@
     const totalReimb = expenses.reduce((acc, x) => acc + Number(x.reimbursed || 0), 0);
     const netSpend = Math.max(0, totalSpend - totalReimb);
 
-    if ($('#expTotalSpend')) $('#expTotalSpend').textContent = `$${totalSpend.toFixed(2)}`;
-    if ($('#expTotalReimbursed')) $('#expTotalReimbursed').textContent = `$${totalReimb.toFixed(2)}`;
-    if ($('#expNetSpend')) $('#expNetSpend').textContent = `$${netSpend.toFixed(2)}`;
+    animateCountUp($('#expTotalSpend'), totalSpend, '$', 2);
+    animateCountUp($('#expTotalReimbursed'), totalReimb, '$', 2);
+    animateCountUp($('#expNetSpend'), netSpend, '$', 2);
+    if ($('#expSpendBar')) $('#expSpendBar').style.width = totalSpend > 0 ? '100%' : '18%';
+    if ($('#expReimbBar')) $('#expReimbBar').style.width = totalSpend > 0 ? `${Math.min(100, Math.round((totalReimb / totalSpend) * 100))}%` : '8%';
+    if ($('#expNetBar')) $('#expNetBar').style.width = totalSpend > 0 ? `${Math.min(100, Math.round((netSpend / totalSpend) * 100))}%` : '12%';
+    if ($('#expPolicyBar')) $('#expPolicyBar').style.width = ins ? `${Math.min(100, Number(ins.coverage_pct || 80))}%` : '0%';
     if ($('#expPolicyBadge')) {
       $('#expPolicyBadge').textContent = ins
         ? `${ins.provider} (${ins.coverage_pct}%)`
@@ -1662,27 +1750,27 @@
 
     const polyline = coords.map((c) => `${c.x},${c.y}`).join(' ');
     const areaPoints = coords.length > 1 ? `${coords[0].x},${h - pad} ${polyline} ${coords[coords.length - 1].x},${h - pad}` : '';
-    const valFill = lightText ? '#1E293B' : '#1E293B';
+    const valFill = lightText ? '#22301f' : 'currentColor';
     const areaId = `${gradId}_area`;
     return `
       <svg viewBox="0 0 ${w} ${h}" style="width:100%; max-width:460px; height:auto;">
         <defs>
           <linearGradient id="${escapeHtml(gradId)}" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stop-color="#0D9488"/>
-            <stop offset="100%" stop-color="#F07157"/>
+            <stop offset="0%" stop-color="var(--accent)"/>
+            <stop offset="100%" stop-color="#d4a24c"/>
           </linearGradient>
           <linearGradient id="${escapeHtml(areaId)}" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#0D9488" stop-opacity="0.22"/>
-            <stop offset="100%" stop-color="#0D9488" stop-opacity="0.01"/>
+            <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.01"/>
           </linearGradient>
         </defs>
-        <line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" stroke="rgba(100,116,139,0.22)"/>
+        <line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" stroke="rgba(93,107,87,0.24)"/>
         ${areaPoints ? `<polygon fill="url(#${escapeHtml(areaId)})" points="${areaPoints}"/>` : ''}
         ${coords.length > 1 ? `<polyline fill="none" stroke="url(#${escapeHtml(gradId)})" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" points="${polyline}"/>` : ''}
         ${coords.map((c) => `
-          <circle cx="${c.x}" cy="${c.y}" r="5" fill="#0D9488" stroke="#FFFFFF" stroke-width="2"/>
+          <circle cx="${c.x}" cy="${c.y}" r="5" fill="var(--accent)" stroke="#fffdf6" stroke-width="2"/>
           <text x="${c.x}" y="${c.y - 10}" text-anchor="middle" font-size="11" font-weight="700" fill="${valFill}">${c.val}kg</text>
-          <text x="${c.x}" y="${h - 8}" text-anchor="middle" font-size="10" fill="#64748B">${escapeHtml(String(c.label).slice(5))}</text>
+          <text x="${c.x}" y="${h - 8}" text-anchor="middle" font-size="10" fill="#5d6b57">${escapeHtml(String(c.label).slice(5))}</text>
         `).join('')}
       </svg>
     `;
@@ -3105,6 +3193,7 @@
 
   document.addEventListener('DOMContentLoaded', async () => {
     initTheme();
+    initNatureParticles();
     bindEvents();
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
