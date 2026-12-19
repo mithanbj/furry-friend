@@ -1,5 +1,5 @@
 /**
- * Furry Friend — Rebuilt Light Liquid Glass Frontend Controller
+ * Furry Friend — 3D Botanical Spatial Glass Frontend Controller
  */
 (() => {
   'use strict';
@@ -77,6 +77,7 @@
     if (persist) {
       try { localStorage.setItem('furry_friend_theme', next); } catch (_) {}
     }
+    window.Pet3DEngine?.setTheme(next === 'dark');
   }
 
   function initTheme() {
@@ -108,6 +109,83 @@
     root.setProperty('--leaf-1', pal.leaves[0]);
     root.setProperty('--leaf-2', pal.leaves[1]);
     root.setProperty('--leaf-3', pal.leaves[2]);
+    window.Pet3DEngine?.setSpecies(species);
+  }
+
+  function initSpatial3DStudio() {
+    const engine = window.Pet3DEngine;
+    if (engine) {
+      engine.init('pet3dCanvas', 'hero3dStage', 'hero3dViewportWindow');
+      engine.setTheme(document.documentElement.dataset.theme === 'dark');
+      const curPet = getActivePet();
+      if (curPet) engine.setSpecies(curPet.species);
+    }
+
+    const spinBtn = $('#btn3dSpin');
+    const resetBtn = $('#btn3dReset');
+    const zoneLabel = $('#studioZoneLabel');
+
+    spinBtn?.addEventListener('click', () => {
+      const active = engine?.toggleSpin();
+      spinBtn.textContent = active ? '↻ Spin' : '❚❚ Paused';
+    });
+
+    const activateHotspot = (zone, labelTxt) => {
+      $$('#studioHotspots .hotspot-pill').forEach((b) => b.classList.toggle('active', b.dataset.zone === zone));
+      if (zoneLabel) {
+        zoneLabel.textContent = zone === 'reset' ? '3D Care Studio • Drag to Orbit' : `Inspecting: ${labelTxt}`;
+      }
+      engine?.focusZone(zone);
+      if (zone !== 'reset') {
+        const bodySel = $('#photoBodyArea');
+        if (bodySel && Array.from(bodySel.options).some((o) => o.value === zone)) {
+          bodySel.value = zone;
+        }
+        const chatInp = $('#chatInput');
+        const petName = getActivePet()?.name || 'your pet';
+        if (chatInp) {
+          chatInp.placeholder = `Ask about ${petName}'s ${labelTxt.toLowerCase()} or upload a photo...`;
+        }
+      } else {
+        const chatInp = $('#chatInput');
+        if (chatInp) chatInp.placeholder = 'Ask about symptoms, diet, meds, or attach a photo...';
+      }
+    };
+
+    resetBtn?.addEventListener('click', () => {
+      activateHotspot('reset', 'Full Body');
+      if (spinBtn) spinBtn.textContent = '↻ Spin';
+    });
+
+    $('#studioHotspots')?.addEventListener('click', (e) => {
+      const pill = e.target.closest('.hotspot-pill');
+      if (!pill) return;
+      const zone = pill.dataset.zone || 'reset';
+      activateHotspot(zone, pill.textContent.trim());
+    });
+
+    // Subtle pointer-driven CSS 3D depth tilt on desktop spatial cards
+    const canHover = window.matchMedia && window.matchMedia('(hover: hover)').matches;
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (canHover && !reduced) {
+      document.addEventListener('pointermove', (e) => {
+        const card = e.target.closest('.spatial-card');
+        if (!card || card.classList.contains('chat-box')) return;
+        const r = card.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        const px = (e.clientX - r.left) / r.width - 0.5;
+        const py = (e.clientY - r.top) / r.height - 0.5;
+        card.style.setProperty('--ry', `${(px * 4.5).toFixed(2)}deg`);
+        card.style.setProperty('--rx', `${(-py * 4.5).toFixed(2)}deg`);
+      }, { passive: true });
+      document.addEventListener('pointerout', (e) => {
+        const card = e.target.closest('.spatial-card');
+        if (card && !card.contains(e.relatedTarget)) {
+          card.style.setProperty('--rx', '0deg');
+          card.style.setProperty('--ry', '0deg');
+        }
+      });
+    }
   }
 
   function initNatureParticles() {
@@ -283,6 +361,7 @@
     if (state.dirtyTabs[tabName]) {
       renderTab(tabName);
     }
+    requestAnimationFrame(() => window.Pet3DEngine?.updateFraming());
   }
 
   function switchSubTab(barSel, tabViewSel, subtabId) {
@@ -436,7 +515,7 @@
       $('#dashNextDueMeta').textContent = isOverdue
         ? `Overdue (${nextR.next_due})`
         : (isToday ? 'Due today' : `Due ${nextR.next_due}`);
-      $('#dashNextDueMeta').style.color = isOverdue ? '#be123c' : 'var(--ink-muted)';
+      $('#dashNextDueMeta').style.color = isOverdue ? '#a65e2e' : 'var(--ink-muted)';
     } else {
       $('#dashNextDueTitle').textContent = 'None scheduled';
       $('#dashNextDueMeta').textContent = 'Tap to add vaccine or med';
@@ -588,6 +667,7 @@
       healthChip.dataset.mode = hs.mode;
       healthTxt.textContent = hs.label;
     }
+    window.Pet3DEngine?.setMood(hs.mode);
     const spLabel = state.catalog[pet.species]?.label || pet.species;
     const br = getBreedObj(pet.species, pet.breed);
     $('#topbarPetIcon').innerHTML = PetIcons.render(pet.species, pet.breed, 54);
@@ -1343,7 +1423,7 @@
     }
     const [lo, hi] = b;
     if (kg > hi * 1.15 || kg < lo * 0.4) {
-      hint.style.color = '#be123c';
+      hint.style.color = '#a65e2e';
       hint.textContent = `${kg.toFixed(2)} kg is outside typical ${state.formSpecies} range (${lo}–${hi} kg). Check kg vs lbs.`;
     } else {
       hint.style.color = 'var(--ink-muted)';
@@ -3201,11 +3281,13 @@
   document.addEventListener('DOMContentLoaded', async () => {
     initTheme();
     initNatureParticles();
+    initSpatial3DStudio();
     bindEvents();
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
     await bootWithColdStart();
+    window.Pet3DEngine?.updateFraming();
     const active = getActivePet();
     if (active) populatePetForm(active);
 

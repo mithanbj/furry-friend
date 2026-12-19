@@ -1,5 +1,5 @@
-const CACHE_NAME = 'furry-friend-earth-v4';
-const ASSETS = ['/', '/index.html', '/css/styles.css', '/js/pet-icons.js', '/js/app.js', '/manifest.json', '/app-icon.svg'];
+const CACHE_NAME = 'furry-friend-3d-v5';
+const ASSETS = ['/', '/index.html', '/css/styles.css', '/js/pet-icons.js', '/js/pet-3d.js', '/js/app.js', '/manifest.json', '/app-icon.svg'];
 const STATIC_EXT_RE = /\.(css|js|svg|json|png|jpg|jpeg|webp)$/i;
 
 self.addEventListener('install', (event) => {
