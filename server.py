@@ -58,6 +58,8 @@ CONSENT_VERSION = "2026-v1"
 SERVER_BOOT_ID = secrets.token_hex(6)
 _STATIC_CACHE: dict[str, tuple[int, int, bytes, bytes]] = {}
 _STATIC_CACHE_LOCK = threading.Lock()
+_LAN_URLS_CACHE: dict[int, list[str]] = {}
+_DB_DIR_CREATED = False
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -73,7 +75,10 @@ def now_iso() -> str:
 
 
 def get_lan_urls(port: int) -> list[str]:
-    """Return accessible localhost and LAN IPv4 URLs for sharing across devices."""
+    """Return accessible localhost and LAN IPv4 URLs (cached per port)."""
+    cached = _LAN_URLS_CACHE.get(port)
+    if cached is not None:
+        return cached
     urls = [f"http://127.0.0.1:{port}"]
     seen = {"127.0.0.1"}
     try:
@@ -95,6 +100,7 @@ def get_lan_urls(port: int) -> list[str]:
                 urls.append(f"http://{ip}:{port}")
     except Exception:
         pass
+    _LAN_URLS_CACHE[port] = urls
     return urls
 
 
@@ -175,9 +181,14 @@ def analyze_uploaded_image(image_data_url: str, body_area: str = "") -> dict | N
 
 
 def get_conn() -> sqlite3.Connection:
-    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+    global _DB_DIR_CREATED
+    if not _DB_DIR_CREATED:
+        os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+        _DB_DIR_CREATED = True
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA temp_store=MEMORY;")
+    conn.execute("PRAGMA busy_timeout=5000;")
     return conn
 
 
@@ -2495,6 +2506,7 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         for hk, hv in (extra_headers or []):
             self.send_header(hk, hv)
         self.end_headers()
@@ -2511,11 +2523,14 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
         mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000))
         size = st.st_size
         etag = f'W/"{mtime_ns}-{size}"'
+        cache_hdr = "no-cache" if clean in ("index.html", "sw.js", "manifest.json") else "public, max-age=3600"
 
         inm = (self.headers.get("If-None-Match") or "").strip()
         if inm == etag:
             self.send_response(304)
             self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_hdr)
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             return True
 
@@ -2540,7 +2555,6 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
 
         use_gzip = bool(gz_bytes) and self._accepts_gzip()
         out = gz_bytes if use_gzip else raw_bytes
-        cache_hdr = "no-cache" if clean in ("index.html", "sw.js") else "public, max-age=3600"
 
         self.send_response(200)
         if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
@@ -2553,6 +2567,7 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(out)))
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", cache_hdr)
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(out)
         return True
@@ -2648,31 +2663,49 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                     safe_settings["llm_api_key_masked"] = ""
                 safe_settings.pop("llm_api_key", None)
 
-                pet_data = {}
-                for p in pets:
-                    pid = p["id"]
-                    msgs = [dict(r) for r in conn.execute("SELECT * FROM chat_messages WHERE pet_id = ? ORDER BY id ASC", (pid,)).fetchall()]
-                    for m in msgs:
+                pet_data = {
+                    str(p["id"]): {
+                        "messages": [],
+                        "records": [],
+                        "reminders": [],
+                        "habits": [],
+                        "behaviors": [],
+                        "handoffs": [],
+                        "insurance": None,
+                        "expenses": [],
+                    }
+                    for p in pets
+                }
+                if pets:
+                    pet_ids = [p["id"] for p in pets]
+                    ph = ",".join("?" for _ in pet_ids)
+                    for r in conn.execute(f"SELECT * FROM chat_messages WHERE pet_id IN ({ph}) ORDER BY id ASC", pet_ids):
+                        m = dict(r)
                         m["sources"] = json.loads(m.pop("sources_json", "[]") or "[]")
                         m["red_flags"] = json.loads(m.pop("red_flags_json", "[]") or "[]")
                         m["follow_ups"] = json.loads(m.pop("follow_ups_json", "[]") or "[]")
-                    records = [dict(r) for r in conn.execute("SELECT * FROM health_records WHERE pet_id = ? ORDER BY record_date DESC, id DESC", (pid,)).fetchall()]
-                    reminders = [dict(r) for r in conn.execute("SELECT * FROM reminders WHERE pet_id = ? ORDER BY id DESC", (pid,)).fetchall()]
-                    habits = [dict(r) for r in conn.execute("SELECT * FROM habit_logs WHERE pet_id = ? ORDER BY id DESC", (pid,)).fetchall()]
-                    behaviors = [dict(r) for r in conn.execute("SELECT * FROM behavior_logs WHERE pet_id = ? ORDER BY id DESC", (pid,)).fetchall()]
-                    handoffs = [dict(r) for r in conn.execute("SELECT * FROM vet_handoffs WHERE pet_id = ? ORDER BY id DESC", (pid,)).fetchall()]
-                    ins_row = conn.execute("SELECT * FROM insurance_policies WHERE pet_id = ?", (pid,)).fetchone()
-                    expenses = [dict(r) for r in conn.execute("SELECT * FROM expenses WHERE pet_id = ? ORDER BY expense_date DESC, id DESC", (pid,)).fetchall()]
-                    pet_data[str(pid)] = {
-                        "messages": msgs,
-                        "records": records,
-                        "reminders": reminders,
-                        "habits": habits,
-                        "behaviors": behaviors,
-                        "handoffs": handoffs,
-                        "insurance": dict(ins_row) if ins_row else None,
-                        "expenses": expenses,
-                    }
+                        pet_data[str(m["pet_id"])]["messages"].append(m)
+                    for r in conn.execute(f"SELECT * FROM health_records WHERE pet_id IN ({ph}) ORDER BY record_date DESC, id DESC", pet_ids):
+                        d = dict(r)
+                        pet_data[str(d["pet_id"])]["records"].append(d)
+                    for r in conn.execute(f"SELECT * FROM reminders WHERE pet_id IN ({ph}) ORDER BY id DESC", pet_ids):
+                        d = dict(r)
+                        pet_data[str(d["pet_id"])]["reminders"].append(d)
+                    for r in conn.execute(f"SELECT * FROM habit_logs WHERE pet_id IN ({ph}) ORDER BY id DESC", pet_ids):
+                        d = dict(r)
+                        pet_data[str(d["pet_id"])]["habits"].append(d)
+                    for r in conn.execute(f"SELECT * FROM behavior_logs WHERE pet_id IN ({ph}) ORDER BY id DESC", pet_ids):
+                        d = dict(r)
+                        pet_data[str(d["pet_id"])]["behaviors"].append(d)
+                    for r in conn.execute(f"SELECT * FROM vet_handoffs WHERE pet_id IN ({ph}) ORDER BY id DESC", pet_ids):
+                        d = dict(r)
+                        pet_data[str(d["pet_id"])]["handoffs"].append(d)
+                    for r in conn.execute(f"SELECT * FROM insurance_policies WHERE pet_id IN ({ph})", pet_ids):
+                        d = dict(r)
+                        pet_data[str(d["pet_id"])]["insurance"] = d
+                    for r in conn.execute(f"SELECT * FROM expenses WHERE pet_id IN ({ph}) ORDER BY expense_date DESC, id DESC", pet_ids):
+                        d = dict(r)
+                        pet_data[str(d["pet_id"])]["expenses"].append(d)
                 consent_info = get_latest_consent(conn)
                 conn.close()
 

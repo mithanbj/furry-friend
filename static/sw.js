@@ -1,5 +1,6 @@
-const CACHE_NAME = 'furry-friend-liquid-v3';
+const CACHE_NAME = 'furry-friend-earth-v4';
 const ASSETS = ['/', '/index.html', '/css/styles.css', '/js/pet-icons.js', '/js/app.js', '/manifest.json', '/app-icon.svg'];
+const STATIC_EXT_RE = /\.(css|js|svg|json|png|jpg|jpeg|webp)$/i;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {}));
@@ -15,8 +16,27 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.url.includes('/api/')) return;
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname === '/healthz') return;
+
+  if (STATIC_EXT_RE.test(url.pathname)) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          const networkFetch = fetch(req).then((resp) => {
+            if (resp && resp.ok) cache.put(req, resp.clone()).catch(() => {});
+            return resp;
+          }).catch(() => cached);
+          return cached || networkFetch;
+        })
+      )
+    );
+    return;
+  }
+
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(req).catch(() => caches.match(req))
   );
 });

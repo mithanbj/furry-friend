@@ -33,6 +33,13 @@
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+  const debounce = (fn, delay = 140) => {
+    let t;
+    return (...args) => {
+      clearTimeout(t);
+      t = setTimeout(() => fn(...args), delay);
+    };
+  };
 
   // Crisp inline vector icons replacing noisy UI emojis
   const svgIco = (paths, stroke = 'currentColor') =>
@@ -533,14 +540,6 @@
         </button>
       `;
     }).join('');
-
-    list.querySelectorAll('.pet-pill').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.activePetId = Number(btn.dataset.petId);
-        renderAll();
-        showToast(`Switched to ${getActivePet()?.name}`);
-      });
-    });
   }
 
   function computePetHealthStatus(pet, bucket) {
@@ -1438,7 +1437,7 @@
               </div>
               ${rec.notes ? `<div style="font-size:0.82rem; margin-top:4px;">${escapeHtml(rec.notes)}</div>` : ''}
               ${rec.attachment_data && rec.attachment_data.startsWith('data:image')
-                ? `<img src="${rec.attachment_data}" alt="Record attachment" style="margin-top:8px; max-width:160px; border-radius:10px;" />`
+                ? `<img src="${rec.attachment_data}" alt="Record attachment" loading="lazy" decoding="async" style="margin-top:8px; max-width:160px; border-radius:10px;" />`
                 : (rec.attachment_name ? `<div style="font-size:0.75rem; color:var(--accent); margin-top:4px;">${ICO.clip} ${escapeHtml(rec.attachment_name)}</div>` : '')}
             </div>
             <button class="btn-glass btn-sm" data-rec-del="${rec.id}" aria-label="Delete record">✕</button>
@@ -2211,6 +2210,14 @@
       btn.addEventListener('click', () => switchMainTab(btn.dataset.tab));
     });
 
+    $('#sidebarPetList')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.pet-pill');
+      if (!btn) return;
+      state.activePetId = Number(btn.dataset.petId);
+      renderAll();
+      showToast(`Switched to ${getActivePet()?.name}`);
+    });
+
     $$('#wellnessSubtabs .subtab-btn').forEach((btn) => {
       btn.addEventListener('click', () => switchSubTab('#wellnessSubtabs', '#tab-wellness', btn.dataset.subtab));
     });
@@ -2260,14 +2267,14 @@
       renderToxinResults('#toxinSearchModalInput', '#toxinSpeciesModalSel', '#toxinResultsModal');
       openModal('toxinModal');
     });
-    $('#toxinSearchModalInput')?.addEventListener('input', () => renderToxinResults('#toxinSearchModalInput', '#toxinSpeciesModalSel', '#toxinResultsModal'));
+    $('#toxinSearchModalInput')?.addEventListener('input', debounce(() => renderToxinResults('#toxinSearchModalInput', '#toxinSpeciesModalSel', '#toxinResultsModal'), 120));
     $('#toxinSpeciesModalSel')?.addEventListener('change', () => renderToxinResults('#toxinSearchModalInput', '#toxinSpeciesModalSel', '#toxinResultsModal'));
     $$('#toxinQuickChipsModal [data-toxin-q]').forEach((b) => b.addEventListener('click', () => {
       const inp = $('#toxinSearchModalInput');
       if (inp) { inp.value = b.dataset.toxinQ; renderToxinResults('#toxinSearchModalInput', '#toxinSpeciesModalSel', '#toxinResultsModal'); }
     }));
 
-    $('#toxinSearchTabInput')?.addEventListener('input', () => renderToxinResults('#toxinSearchTabInput', '#toxinSpeciesTabSel', '#toxinResultsTab'));
+    $('#toxinSearchTabInput')?.addEventListener('input', debounce(() => renderToxinResults('#toxinSearchTabInput', '#toxinSpeciesTabSel', '#toxinResultsTab'), 120));
     $('#toxinSpeciesTabSel')?.addEventListener('change', (e) => {
       e.target.dataset.userTouched = '1';
       renderToxinResults('#toxinSearchTabInput', '#toxinSpeciesTabSel', '#toxinResultsTab');
@@ -2525,7 +2532,7 @@
       setPetWizardStep(target);
     }));
 
-    $('#petConditions')?.addEventListener('input', () => renderBreedRiskChips());
+    $('#petConditions')?.addEventListener('input', debounce(() => renderBreedRiskChips(), 160));
     $('#btnAddAllBreedRisks')?.addEventListener('click', () => {
       const br = getBreedObj(state.formSpecies, state.formBreed);
       const risks = getBreedRiskList(br);
@@ -2739,7 +2746,7 @@
       showToast('Behavior log saved');
     });
 
-    $('#kbSearchInput').addEventListener('input', () => renderSafetyTab());
+    $('#kbSearchInput').addEventListener('input', debounce(() => renderSafetyTab(), 140));
 
     $('#handoffForm').addEventListener('submit', async (e) => {
       e.preventDefault();

@@ -177,6 +177,7 @@ h1, h2, h3, h4,
   z-index: -1;
   pointer-events: none;
   overflow: hidden;
+  contain: strict;
   background: var(--base);
   transition: background-color 0.8s ease;
 }
@@ -1016,6 +1017,7 @@ h1, h2, h3, h4,
 
 .tab-view.active {
   display: block;
+  contain: layout style;
 }
 
 .chat-layout {
@@ -1167,6 +1169,7 @@ h1, h2, h3, h4,
   gap: 14px;
   padding: 8px 6px 14px;
   scroll-behavior: smooth;
+  contain: layout style;
 }
 
 .chat-empty-state {
@@ -1860,6 +1863,12 @@ h1, h2, h3, h4,
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.timeline-item,
+.toxin-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 1px 120px;
 }
 
 .timeline-item {

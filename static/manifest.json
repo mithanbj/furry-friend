@@ -4,8 +4,8 @@
   "description": "Personalized AI pet care assistant, symptom triage, health records, and training guidance for all species and breeds.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F3F8FE",
-  "theme_color": "#0EA5E9",
+  "background_color": "#f6f3e8",
+  "theme_color": "#52796f",
   "icons": [
     {
       "src": "/app-icon.svg",
