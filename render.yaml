@@ -11,7 +11,13 @@ services:
         value: 3.12.7
       - key: HOST
         value: 0.0.0.0
+      - key: ALLOW_UI_LLM_KEYS
+        value: "false"
       - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
         sync: false

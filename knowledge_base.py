@@ -472,7 +472,8 @@ POST_VISIT_PROTOCOLS = [
 
 
 def detect_red_flags(text: str) -> list[dict]:
-    """Detect urgent veterinary emergency phrases in user text."""
+    """Detect urgent veterinary emergency phrases and toxin ingestion events in user text."""
+    import re as _re
     lowered = (text or "").lower()
     matches = []
     seen_labels = set()
@@ -480,6 +481,18 @@ def detect_red_flags(text: str) -> list[dict]:
         if phrase in lowered and category not in seen_labels:
             seen_labels.add(category)
             matches.append({"phrase": phrase, "category": category})
+
+    # Catch modified toxin ingestion phrasing (e.g. "ate dark chocolate", "swallowed 3 grapes")
+    ingestion_rules = [
+        (r"\b(?:ate|eaten|swallowed|ingested|chewed|licked|got into)\b.{0,28}\b(?:chocolate|cocoa|brownie)\b", "ate chocolate", "Chocolate Toxicity"),
+        (r"\b(?:ate|eaten|swallowed|ingested|chewed|got into)\b.{0,28}\b(?:grapes?|raisins?|currants?)\b", "ate grapes/raisins", "Grape/Raisin Toxicity (Renal Failure Risk)"),
+        (r"\b(?:ate|eaten|swallowed|ingested|chewed|licked|got into)\b.{0,28}\b(?:sugar[- ]?free gum|birch sugar|mint)\b", "ingested xylitol", "Xylitol Hypoglycemia / Liver Toxicity"),
+        (r"\b(?:ate|eaten|swallowed|ingested|chewed|licked|got into)\b.{0,28}\b(?:sago palm|onion|garlic|macadamia)\b", "ingested toxin", "Suspected Toxicity / Poisoning"),
+    ]
+    for pattern, label_phrase, category in ingestion_rules:
+        if category not in seen_labels and _re.search(pattern, lowered):
+            seen_labels.add(category)
+            matches.append({"phrase": label_phrase, "category": category})
     return matches
 
 
@@ -575,3 +588,176 @@ def retrieve_relevant_articles(species: str, query_text: str, limit: int = 3) ->
         scored.append((score, art))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [item[1] for item in scored[:limit]]
+
+
+TOXIC_SUBSTANCES = [
+    {
+        "id": "tox_chocolate",
+        "name": "Chocolate & Cocoa (Theobromine / Caffeine)",
+        "aliases": ["chocolate", "cocoa", "dark chocolate", "baking chocolate", "brownie", "cacao"],
+        "species": ["dog", "cat", "bird", "rabbit", "small_mammal"],
+        "severity": "CRITICAL",
+        "mechanism": "Theobromine and caffeine stimulate the heart and central nervous system; baking and dark chocolate contain 5–10× more theobromine than milk chocolate.",
+        "symptoms": "Vomiting, diarrhea, extreme restlessness, panting, racing heart rate, tremors, seizures.",
+        "immediate_action": "Note the type (milk vs. dark vs. baking), approximate grams/ounces eaten, and your pet's weight, then call a 24h ER vet or ASPCA Poison Control immediately.",
+        "do_not": "Do NOT wait for tremors or seizures before calling; do NOT induce vomiting unless a vet specifically instructs you.",
+        "source": "ASPCA Animal Poison Control & Merck Veterinary Manual",
+    },
+    {
+        "id": "tox_xylitol",
+        "name": "Xylitol (Birch Sugar / Artificial Sweetener)",
+        "aliases": ["xylitol", "birch sugar", "sugar free gum", "gum", "sugar-free peanut butter", "mint", "toothpaste"],
+        "species": ["dog", "small_mammal"],
+        "severity": "CRITICAL",
+        "mechanism": "Triggers a massive, rapid insulin surge in dogs within 15–30 minutes, causing life-threatening hypoglycemia and potential acute liver necrosis.",
+        "symptoms": "Sudden weakness, staggering, collapse, vomiting, tremors, seizures.",
+        "immediate_action": "Emergency NOW — rush to a 24-hour ER clinic immediately and bring the product packaging.",
+        "do_not": "Do NOT wait to see if symptoms appear; blood sugar can crash within 30 minutes.",
+        "source": "FDA Center for Veterinary Medicine & Pet Poison Helpline",
+    },
+    {
+        "id": "tox_grapes",
+        "name": "Grapes, Raisins, Currants & Sultanas",
+        "aliases": ["grape", "grapes", "raisin", "raisins", "currant", "sultana", "fruitcake"],
+        "species": ["dog", "cat"],
+        "severity": "CRITICAL",
+        "mechanism": "Tartaric acid toxicity causes unpredictable, potentially fatal acute kidney injury even from small quantities.",
+        "symptoms": "Vomiting within hours, lethargy, appetite loss, abdominal pain, decreased or absent urination.",
+        "immediate_action": "Contact an emergency vet immediately for prompt decontamination and IV kidney-protective fluids.",
+        "do_not": "Do NOT assume a large dog is safe after eating only a few grapes—sensitivity varies widely.",
+        "source": "ASPCA Animal Poison Control / JAVMA Tartaric Acid Studies",
+    },
+    {
+        "id": "tox_lilies",
+        "name": "True Lilies & Daylilies (Lilium / Hemerocallis)",
+        "aliases": ["lily", "lilies", "easter lily", "stargazer", "tiger lily", "daylily", "asiatic lily", "pollen", "flower"],
+        "species": ["cat"],
+        "severity": "CRITICAL",
+        "mechanism": "All parts of the plant—including petals, leaves, pollen licked off fur, and vase water—cause rapid, fatal acute renal failure in cats.",
+        "symptoms": "Early vomiting or drooling (within 2 hours), followed by lethargy, dehydration, and kidney shutdown within 24–72 hours.",
+        "immediate_action": "Rush your cat to a 24h veterinary ER immediately for decontamination and 48-hour IV fluid therapy. Wipe any pollen off coat with a damp cloth.",
+        "do_not": "Do NOT wait for lethargy or kidney signs; early IV fluids within hours are critical for survival.",
+        "source": "ASPCA Feline Toxicology Protocol & FDA",
+    },
+    {
+        "id": "tox_allium",
+        "name": "Onions, Garlic, Chives & Leeks (Allium species)",
+        "aliases": ["onion", "garlic", "chives", "leek", "shallot", "scallion", "garlic powder", "onion soup"],
+        "species": ["dog", "cat", "bird", "rabbit", "small_mammal"],
+        "severity": "HIGH",
+        "mechanism": "Organosulfoxides damage red blood cell membranes (Heinz body hemolytic anemia). Cats are especially sensitive; dried/powdered forms are highly concentrated.",
+        "symptoms": "Vomiting, diarrhea, pale or yellow gums, weakness, rapid breathing, dark/reddish urine (may be delayed 1–5 days).",
+        "immediate_action": "Call your vet or poison helpline with estimated amount and form (raw, cooked, or powder).",
+        "do_not": "Do NOT ignore small repeated exposures or onion/garlic powder in human leftovers.",
+        "source": "Merck Veterinary Manual — Allium Toxicosis",
+    },
+    {
+        "id": "tox_human_painkillers",
+        "name": "Human Painkillers (Ibuprofen, Naproxen, Acetaminophen)",
+        "aliases": ["ibuprofen", "advil", "motrin", "naproxen", "aleve", "acetaminophen", "tylenol", "paracetamol", "aspirin", "nsaid"],
+        "species": ["dog", "cat", "bird", "small_mammal"],
+        "severity": "CRITICAL",
+        "mechanism": "NSAIDs cause severe stomach ulcers and acute kidney failure; acetaminophen (Tylenol/paracetamol) causes fatal methemoglobinemia and liver failure, especially in cats.",
+        "symptoms": "Vomiting (possibly bloody), dark tarry stool, brown/blue gums (cats), facial swelling, severe lethargy.",
+        "immediate_action": "Immediate ER vet or poison control call with exact milligram strength and pill count.",
+        "do_not": "NEVER give human OTC pain relievers to pets without explicit veterinary dosing.",
+        "source": "ASPCA & Pet Poison Helpline Toxicology Reference",
+    },
+    {
+        "id": "tox_avocado",
+        "name": "Avocado (Persin)",
+        "aliases": ["avocado", "guacamole", "avocado pit", "persin"],
+        "species": ["bird", "rabbit", "small_mammal", "dog", "cat"],
+        "severity": "CRITICAL",
+        "mechanism": "Persin causes rapid, often fatal myocardial necrosis and respiratory fluid buildup in birds, rabbits, and guinea pigs; pits also cause GI obstruction in dogs.",
+        "symptoms": "Birds/rabbits: sudden weakness, fluffed feathers, open-mouth breathing, collapse. Dogs: vomiting or obstruction signs.",
+        "immediate_action": "For birds, rabbits, or small mammals, seek emergency avian/exotic veterinary care immediately.",
+        "do_not": "Do NOT feed any part of avocado (flesh, skin, pit, leaves) to birds or pocket pets.",
+        "source": "AAV Avian Medicine & Merck Veterinary Manual",
+    },
+    {
+        "id": "tox_ptfe",
+        "name": "Non-Stick Cookware Fumes (PTFE / Teflon) & Aerosols",
+        "aliases": ["teflon", "ptfe", "nonstick", "non-stick", "cookware", "fumes", "smoke", "air freshener", "candle", "essential oil"],
+        "species": ["bird", "cat", "small_mammal"],
+        "severity": "CRITICAL",
+        "mechanism": "Overheated PTFE cookware releases colorless, odorless gases that cause acute fatal pulmonary hemorrhage in birds within minutes; essential oil diffusers irritate cat airways/liver.",
+        "symptoms": "Tail bobbing, open-mouth gasping, acute distress, sudden collapse in birds; drooling/wheezing in cats.",
+        "immediate_action": "Move the bird or pet to fresh outdoor/well-ventilated air immediately and call an avian/emergency vet en route.",
+        "do_not": "Do NOT keep birds near the kitchen or use self-cleaning oven cycles with birds indoors.",
+        "source": "Association of Avian Veterinarians (AAV) Safety Advisory",
+    },
+    {
+        "id": "tox_antifreeze",
+        "name": "Antifreeze (Ethylene Glycol)",
+        "aliases": ["antifreeze", "ethylene glycol", "coolant", "windshield fluid", "brake fluid"],
+        "species": ["dog", "cat"],
+        "severity": "CRITICAL",
+        "mechanism": "Sweet-tasting liquid rapidly metabolizes into calcium oxalate crystals that destroy kidney tubules within hours.",
+        "symptoms": "Early 'drunk' staggering, vomiting, excessive thirst (0–12h), followed by deceptive improvement and fatal kidney failure (12–72h).",
+        "immediate_action": "Emergency NOW — antidote (fomepizole/ethanol) only works effectively if given within the first few hours.",
+        "do_not": "Do NOT wait even if the pet seems to recover after initial staggering.",
+        "source": "ASPCA Animal Poison Control",
+    },
+    {
+        "id": "tox_rodenticide",
+        "name": "Rat & Mouse Poison (Rodenticides)",
+        "aliases": ["rat poison", "mouse poison", "rodenticide", "d-con", "bromethalin", "bait", "cholecalciferol"],
+        "species": ["dog", "cat", "bird", "small_mammal"],
+        "severity": "CRITICAL",
+        "mechanism": "Different baits cause fatal internal bleeding (anticoagulants), brain swelling (bromethalin), or severe hypercalcemia/kidney failure (cholecalciferol).",
+        "symptoms": "Weakness, pale gums, bruising, coughing blood, tremors, seizures (often delayed 1–5 days).",
+        "immediate_action": "Bring the exact bait box/ingredient label to a 24h vet ER immediately—treatment depends completely on the active chemical.",
+        "do_not": "Do NOT assume your pet is fine because they feel normal right after eating bait.",
+        "source": "Pet Poison Helpline Rodenticide Triage",
+    },
+    {
+        "id": "tox_macadamia",
+        "name": "Macadamia Nuts",
+        "aliases": ["macadamia", "macadamia nut", "white chocolate cookie"],
+        "species": ["dog"],
+        "severity": "HIGH",
+        "mechanism": "Unknown toxin causes transient hind-limb weakness, muscle tremors, and elevated body temperature within 12 hours.",
+        "symptoms": "Wobbly back legs, inability to stand, tremors, vomiting, fever.",
+        "immediate_action": "Call your veterinarian or poison helpline, especially if baked with chocolate or raisins.",
+        "do_not": "Do NOT overlook cookies containing both macadamia nuts and chocolate/xylitol.",
+        "source": "ASPCA Animal Poison Control",
+    },
+    {
+        "id": "tox_sago_palm",
+        "name": "Sago Palm (Cycas revoluta)",
+        "aliases": ["sago palm", "cycad", "palm seed", "fern palm"],
+        "species": ["dog", "cat"],
+        "severity": "CRITICAL",
+        "mechanism": "Cycasin in seeds, fronds, and roots causes acute fulminant liver failure and severe coagulopathy; seeds are especially lethal.",
+        "symptoms": "Profuse vomiting, bloody diarrhea, yellowing gums/eyes (jaundice), seizures.",
+        "immediate_action": "Immediate 24h emergency veterinary care for aggressive decontamination and liver support.",
+        "do_not": "Do NOT delay care—mortality rate exceeds 50% without rapid ER treatment.",
+        "source": "ASPCA Toxic & Non-Toxic Plants Database",
+    },
+    {
+        "id": "tox_fireflies",
+        "name": "Fireflies / Lightning Bugs & Wild Pesticide Insects",
+        "aliases": ["firefly", "fireflies", "lightning bug", "wild bug", "pesticide insect"],
+        "species": ["reptile", "bird"],
+        "severity": "CRITICAL",
+        "mechanism": "Fireflies contain lucibufagins (cardiac toxins similar to toad venom) that are rapidly fatal even from a single insect in bearded dragons and lizards.",
+        "symptoms": "Darkened beard, gaping mouth, severe lethargy, sudden collapse within hours.",
+        "immediate_action": "Contact an exotic/reptile emergency vet immediately for activated charcoal / supportive care.",
+        "do_not": "NEVER feed wild-caught insects to pet reptiles.",
+        "source": "Association of Reptile and Amphibian Veterinarians (ARAV)",
+    },
+    {
+        "id": "tox_water_toxins",
+        "name": "Chlorine, Ammonia & Household Soap in Aquariums",
+        "aliases": ["ammonia", "chlorine", "chloramine", "tap water", "soap", "bleach", "nitrite"],
+        "species": ["fish"],
+        "severity": "CRITICAL",
+        "mechanism": "Un-dechlorinated tap water and ammonia spikes burn delicate gill lamellae and block oxygen transfer.",
+        "symptoms": "Gasping at surface, red/inflamed gills, erratic darting, clamping fins, bottom-sitting.",
+        "immediate_action": "Perform an immediate partial water change using temperature-matched, dechlorinated water (e.g., Seachem Prime) and test ammonia/nitrite.",
+        "do_not": "NEVER wash aquarium decor or filters with dish soap or household detergents.",
+        "source": "WSAVA / Aquatic Veterinary Water Quality Guidelines",
+    },
+]
+

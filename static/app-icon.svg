@@ -1,21 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+    <linearGradient id="ffBg" x1="10" y1="8" x2="118" y2="120" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#E0F2FE"/>
-      <stop offset="50%" stop-color="#FCE7F3"/>
+      <stop offset="50%" stop-color="#F5F3FF"/>
       <stop offset="100%" stop-color="#DCFCE7"/>
     </linearGradient>
-    <linearGradient id="paw" x1="32" y1="28" x2="96" y2="104" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0EA5E9"/>
+    <linearGradient id="ffPaw" x1="30" y1="26" x2="98" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284C7"/>
+      <stop offset="55%" stop-color="#0EA5E9"/>
       <stop offset="100%" stop-color="#10B981"/>
     </linearGradient>
+    <linearGradient id="ffSpec" x1="20" y1="6" x2="88" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="32" fill="url(#bg)"/>
-  <ellipse cx="64" cy="24" rx="42" ry="12" fill="rgba(255,255,255,0.65)"/>
-  <ellipse cx="36" cy="48" rx="11" ry="14" transform="rotate(-14 36 48)" fill="url(#paw)"/>
-  <ellipse cx="55" cy="37" rx="10" ry="14" transform="rotate(-4 55 37)" fill="url(#paw)"/>
-  <ellipse cx="75" cy="37" rx="10" ry="14" transform="rotate(4 75 37)" fill="url(#paw)"/>
-  <ellipse cx="93" cy="49" rx="11" ry="14" transform="rotate(14 93 49)" fill="url(#paw)"/>
-  <path d="M40 78 C40 62, 88 62, 88 78 C91 92, 78 100, 64 96 C50 100, 37 92, 40 78 Z" fill="url(#paw)"/>
-  <path d="M58 80 L64 86 L70 80 C73 77, 70 72, 64 76 C58 72, 55 77, 58 80 Z" fill="#FFFFFF"/>
+  <rect x="4" y="4" width="120" height="120" rx="34" fill="url(#ffBg)" stroke="#FFFFFF" stroke-width="3"/>
+  <ellipse cx="64" cy="24" rx="44" ry="13" fill="url(#ffSpec)"/>
+  <ellipse cx="36" cy="50" rx="10.5" ry="13.5" transform="rotate(-14 36 50)" fill="url(#ffPaw)"/>
+  <ellipse cx="55" cy="39" rx="9.5" ry="13.5" transform="rotate(-4 55 39)" fill="url(#ffPaw)"/>
+  <ellipse cx="75" cy="39" rx="9.5" ry="13.5" transform="rotate(4 75 39)" fill="url(#ffPaw)"/>
+  <ellipse cx="93" cy="51" rx="10.5" ry="13.5" transform="rotate(14 93 51)" fill="url(#ffPaw)"/>
+  <path d="M40 79 C40 62, 88 62, 88 79 C91 93, 78 101, 64 96.5 C50 101, 37 93, 40 79 Z" fill="url(#ffPaw)"/>
+  <path d="M58 80.5 L64 86.5 L70 80.5 C73 77.2, 70 72.5, 64 76.5 C58 72.5, 55 77.2, 58 80.5 Z" fill="#FFFFFF" fill-opacity="0.95"/>
 </svg>

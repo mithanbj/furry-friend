@@ -10,13 +10,19 @@ from __future__ import annotations
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+import difflib
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
+import hmac
 import io
 import json
+import math
 import mimetypes
 import os
 import re
+import secrets
 import socket
 import sqlite3
 import struct
@@ -25,7 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 import xml.etree.ElementTree as ET
 
 try:
@@ -38,6 +44,7 @@ from knowledge_base import (
     EMERGENCY_DIRECTORY,
     POST_VISIT_PROTOCOLS,
     SPECIES_CATALOG,
+    TOXIC_SUBSTANCES,
     TRAINING_PLANS,
     VACCINE_PARASITE_TEMPLATES,
     VET_KNOWLEDGE_ARTICLES,
@@ -45,6 +52,9 @@ from knowledge_base import (
     detect_red_flags,
     retrieve_relevant_articles,
 )
+
+CONSENT_VERSION = "2026-v1"
+SERVER_BOOT_ID = secrets.token_hex(6)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -202,6 +212,10 @@ def init_db() -> None:
                 body_area TEXT DEFAULT '',
                 has_image INTEGER DEFAULT 0,
                 image_preview TEXT DEFAULT '',
+                feedback TEXT DEFAULT '',
+                urgency_reason TEXT DEFAULT '',
+                follow_ups_json TEXT DEFAULT '[]',
+                engine_used TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -269,8 +283,79 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS consent_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                version TEXT NOT NULL,
+                accepted_at TEXT NOT NULL,
+                user_agent TEXT DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS households (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                invite_code TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL UNIQUE,
+                display_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                household_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS insurance_policies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pet_id INTEGER NOT NULL UNIQUE,
+                provider TEXT NOT NULL,
+                policy_number TEXT DEFAULT '',
+                monthly_premium REAL DEFAULT 0,
+                annual_deductible REAL DEFAULT 0,
+                coverage_pct INTEGER DEFAULT 80,
+                renewal_date TEXT DEFAULT '',
+                emergency_phone TEXT DEFAULT '',
+                notes TEXT DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pet_id INTEGER NOT NULL,
+                category TEXT NOT NULL,
+                title TEXT NOT NULL,
+                amount REAL NOT NULL,
+                expense_date TEXT NOT NULL,
+                reimbursed REAL DEFAULT 0,
+                claim_status TEXT DEFAULT 'Not Claimed',
+                notes TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
             """
         )
+
+        # Safely migrate older databases lacking feedback, urgency_reason, follow_ups_json, engine_used, or household_id columns
+        chat_cols = {row[1] for row in cur.execute("PRAGMA table_info(chat_messages)").fetchall()}
+        if "feedback" not in chat_cols:
+            cur.execute("ALTER TABLE chat_messages ADD COLUMN feedback TEXT DEFAULT ''")
+        if "urgency_reason" not in chat_cols:
+            cur.execute("ALTER TABLE chat_messages ADD COLUMN urgency_reason TEXT DEFAULT ''")
+        if "follow_ups_json" not in chat_cols:
+            cur.execute("ALTER TABLE chat_messages ADD COLUMN follow_ups_json TEXT DEFAULT '[]'")
+        if "engine_used" not in chat_cols:
+            cur.execute("ALTER TABLE chat_messages ADD COLUMN engine_used TEXT DEFAULT ''")
+        pet_cols = {row[1] for row in cur.execute("PRAGMA table_info(pets)").fetchall()}
+        if "household_id" not in pet_cols:
+            cur.execute("ALTER TABLE pets ADD COLUMN household_id INTEGER")
 
         # Seed default settings if empty
         defaults = {
@@ -491,6 +576,102 @@ def init_db() -> None:
 def get_settings_dict(conn: sqlite3.Connection) -> dict:
     rows = conn.execute("SELECT key, value FROM app_settings").fetchall()
     return {r["key"]: r["value"] for r in rows}
+
+
+def _hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+    return f"pbkdf2$200000${salt.hex()}${dk.hex()}"
+
+
+def _verify_password(password: str, stored: str) -> bool:
+    try:
+        scheme, iters_s, salt_hex, dk_hex = stored.split("$", 3)
+        if scheme != "pbkdf2":
+            return False
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), int(iters_s))
+        return hmac.compare_digest(dk.hex(), dk_hex)
+    except Exception:
+        return False
+
+
+def _generate_invite_code(conn: sqlite3.Connection) -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    for _ in range(12):
+        code = "FF-" + "".join(secrets.choice(alphabet) for _ in range(6))
+        if not conn.execute("SELECT 1 FROM households WHERE invite_code = ?", (code,)).fetchone():
+            return code
+    return "FF-" + secrets.token_hex(3).upper()
+
+
+def pet_in_scope(conn: sqlite3.Connection, pet_id: int, household_id: int | None) -> bool:
+    if household_id is None:
+        row = conn.execute("SELECT 1 FROM pets WHERE id = ? AND household_id IS NULL", (pet_id,)).fetchone()
+    else:
+        row = conn.execute("SELECT 1 FROM pets WHERE id = ? AND household_id = ?", (pet_id, household_id)).fetchone()
+    return row is not None
+
+
+def _copy_guest_pets_to_household(conn: sqlite3.Connection, target_hid: int) -> int:
+    guest_pets = [dict(r) for r in conn.execute("SELECT * FROM pets WHERE household_id IS NULL ORDER BY id ASC").fetchall()]
+    cur = conn.cursor()
+    copied = 0
+    for gp in guest_pets:
+        old_pid = gp["id"]
+        cur.execute(
+            """
+            INSERT INTO pets (name, species, breed, age_years, age_stage, weight_kg, allergies, conditions, medications, food, activity_level, lifestyle, household_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                gp["name"], gp["species"], gp["breed"], gp["age_years"], gp["age_stage"], gp["weight_kg"],
+                gp["allergies"], gp["conditions"], gp["medications"], gp["food"], gp["activity_level"], gp["lifestyle"],
+                target_hid, gp["created_at"],
+            ),
+        )
+        new_pid = cur.lastrowid
+        copied += 1
+        for m in conn.execute("SELECT * FROM chat_messages WHERE pet_id = ?", (old_pid,)).fetchall():
+            cur.execute(
+                """
+                INSERT INTO chat_messages (pet_id, role, content, urgency, urgency_reason, sources_json, red_flags_json, body_area, has_image, image_preview, feedback, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (new_pid, m["role"], m["content"], m["urgency"], m["urgency_reason"], m["sources_json"], m["red_flags_json"], m["body_area"], m["has_image"], m["image_preview"], m["feedback"], m["created_at"]),
+            )
+        for rec in conn.execute("SELECT * FROM health_records WHERE pet_id = ?", (old_pid,)).fetchall():
+            cur.execute(
+                """
+                INSERT INTO health_records (pet_id, record_type, title, record_date, weight_kg, notes, attachment_name, attachment_data, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (new_pid, rec["record_type"], rec["title"], rec["record_date"], rec["weight_kg"], rec["notes"], rec["attachment_name"], rec["attachment_data"], rec["created_at"]),
+            )
+        for rem in conn.execute("SELECT * FROM reminders WHERE pet_id = ?", (old_pid,)).fetchall():
+            cur.execute(
+                """
+                INSERT INTO reminders (pet_id, reminder_type, title, dosage, frequency, next_due, refills_left, status, last_taken, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (new_pid, rem["reminder_type"], rem["title"], rem["dosage"], rem["frequency"], rem["next_due"], rem["refills_left"], rem["status"], rem["last_taken"], rem["created_at"]),
+            )
+        for hab in conn.execute("SELECT * FROM habit_logs WHERE pet_id = ?", (old_pid,)).fetchall():
+            cur.execute(
+                """
+                INSERT INTO habit_logs (pet_id, category, summary, mood, stool_quality, appetite_score, reaction_notes, logged_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (new_pid, hab["category"], hab["summary"], hab["mood"], hab["stool_quality"], hab["appetite_score"], hab["reaction_notes"], hab["logged_at"]),
+            )
+        for beh in conn.execute("SELECT * FROM behavior_logs WHERE pet_id = ?", (old_pid,)).fetchall():
+            cur.execute(
+                """
+                INSERT INTO behavior_logs (pet_id, entry_type, title, trigger_text, outcome, triage_result, logged_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (new_pid, beh["entry_type"], beh["title"], beh["trigger_text"], beh["outcome"], beh["triage_result"], beh["logged_at"]),
+            )
+    return copied
 
 
 def get_pet_context(conn: sqlite3.Connection, pet_id: int) -> dict | None:
@@ -1000,11 +1181,11 @@ def build_system_prompt(
     lines = [
         "You are Furry Friend, a warm, clinically accurate AI pet care chatbot.",
         "CONCISE SUMMARY FORMAT (STRICT — Keep entire reply under ~100 words so it scans in 5 seconds):",
-        "1. First line: 1 crisp friendly sentence directly answering the user's question for their exact pet by name and species.",
-        "2. Bullet summary (2–3 short bullets max, ≤16 words each) personalized specifically for the pet's species, age stage, weight, allergies, conditions, and meds.",
-        "3. One short line: **Vet Watch:** exact warning sign to see a vet.",
-        "4. One short footer: `> **Urgency: Monitor** (or **Soon** / **Now**) — *General guide only; consult your vet.*`",
-        "ACCURACY RULES: Factor species biology FIRST (e.g. Rabbits/Guinea pigs = strict herbivores; Cats = obligate carnivores), warn immediately if a diet/profile mismatch or allergy conflict exists, NEVER recommend human painkillers (ibuprofen/Tylenol/naproxen), and avoid unrelated fluff or academic citations.",
+        "1. First line: **Likely Causes:** 1 crisp sentence tailored directly to the user's pet by name, species, age, and weight.",
+        "2. **What To Do At Home:** 2 short bullets (≤18 words each) factoring in allergies, conditions, and medications.",
+        "3. **When To Call a Vet:** exact red-flag warning signs to escalate.",
+        "4. One footer line: `Urgency: Monitor` (or `Soon` / `Now`).",
+        "SAFETY & SCOPE RULES: Factor species biology FIRST (e.g. Rabbits = strict herbivores; Cats = obligate carnivores), NEVER give specific medication doses (mg, mL, tablets) without veterinary context—redirect to a vet or poison hotline, NEVER prescribe or diagnose, and politely redirect off-topic non-pet questions back to pet care.",
     ]
 
     if personalize:
@@ -1122,11 +1303,34 @@ def _call_pollinations_ai(system_prompt: str, history: list[dict], user_message:
     return txt if len(txt) >= 50 else None
 
 
+def allow_ui_llm_keys() -> bool:
+    """Server-side API keys are enforced by default; UI key entry is opt-in via ALLOW_UI_LLM_KEYS=true."""
+    return os.environ.get("ALLOW_UI_LLM_KEYS", "false").strip().lower() == "true"
+
+
+def get_configured_env_providers() -> list[str]:
+    providers = []
+    if os.environ.get("GEMINI_API_KEY", "").strip():
+        providers.append("gemini")
+    if os.environ.get("GROQ_API_KEY", "").strip():
+        providers.append("groq")
+    if os.environ.get("OPENAI_API_KEY", "").strip():
+        providers.append("openai")
+    if os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        providers.append("anthropic")
+    if os.environ.get("OPENROUTER_API_KEY", "").strip():
+        providers.append("openrouter")
+    if os.environ.get("LLM_API_KEY", "").strip():
+        providers.append("openai_compatible")
+    return providers
+
+
 def call_external_llm(settings: dict, system_prompt: str, history: list[dict], user_message: str, image_data_url: str = "") -> tuple[str | None, str | None]:
     """Call configured LLM provider (Internet AI, Gemini, OpenAI, Anthropic, Ollama, or OpenAI-compatible). Returns (text, error)."""
     provider = settings.get("llm_provider", "internet_ai")
     model = settings.get("llm_model", "").strip()
-    api_key = settings.get("llm_api_key", "").strip()
+    # Only accept a DB-stored UI key when explicitly permitted; otherwise read server environment variables only.
+    api_key = settings.get("llm_api_key", "").strip() if allow_ui_llm_keys() else ""
 
     if not api_key:
         if provider == "gemini":
@@ -1136,7 +1340,7 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
         elif provider == "anthropic":
             api_key = os.environ.get("ANTHROPIC_API_KEY", "")
         elif provider == "openai_compatible":
-            api_key = os.environ.get("LLM_API_KEY", "")
+            api_key = os.environ.get("LLM_API_KEY", "") or os.environ.get("GROQ_API_KEY", "")
 
     if provider == "builtin":
         return None, None
@@ -1370,6 +1574,121 @@ def call_external_llm(settings: dict, system_prompt: str, history: list[dict], u
     return None, None
 
 
+def normalize_pet_query(text: str) -> str:
+    """Normalize contractions and fuzzy-correct common pet symptom/toxin misspellings."""
+    raw = (text or "").lower().strip()
+    if not raw:
+        return ""
+    for bad, good in (
+        ("isn't", "is not"), ("isnt", "is not"), ("won't", "will not"), ("wont", "will not"),
+        ("can't", "cannot"), ("cant", "cannot"), ("hasn't", "has not"), ("hasnt", "has not"),
+        ("haven't", "have not"), ("havent", "have not"), ("doesn't", "does not"), ("doesnt", "does not"),
+        ("didn't", "did not"), ("didnt", "did not"),
+    ):
+        raw = raw.replace(bad, good)
+
+    vocab = (
+        "vomiting", "vomit", "diarrhea", "appetite", "eating", "lethargic", "lethargy",
+        "breathing", "choking", "seizure", "bleeding", "chocolate", "xylitol", "grapes",
+        "raisins", "lilies", "ibuprofen", "acetaminophen", "tylenol", "urinate", "fracture",
+        "scratching", "swelling", "fever", "coughing", "stasis", "poop", "drinking",
+        "weird", "poison", "limping", "allergy", "vaccine", "medicine", "medication",
+    )
+    direct_fixes = {
+        "vommit": "vomit", "vommiting": "vomiting", "vomitting": "vomiting", "vomitng": "vomiting",
+        "diareha": "diarrhea", "diarhea": "diarrhea", "diarrhoea": "diarrhea", "dirhea": "diarrhea",
+        "appitite": "appetite", "apetite": "appetite", "lethargik": "lethargic", "brething": "breathing",
+        "chocolte": "chocolate", "chocolat": "chocolate", "xilitol": "xylitol", "seizre": "seizure",
+        "wierd": "weird", "poisin": "poison", "meds": "medication",
+    }
+    words = re.findall(r"[a-z]+", raw)
+    extras = []
+    for w in words:
+        if w in direct_fixes:
+            extras.append(direct_fixes[w])
+        elif len(w) >= 5 and w not in vocab:
+            hit = difflib.get_close_matches(w, vocab, n=1, cutoff=0.78)
+            if hit:
+                extras.append(hit[0])
+    # Map common appetite-loss phrasing to canonical trigger token
+    if re.search(r"\b(is not|not|will not|stopped|barely|refusing|off)\s+(eating|eat|food)\b", raw):
+        extras.append("not eating")
+    return f"{raw} {' '.join(extras)}".strip() if extras else raw
+
+
+def is_non_pet_query(norm_q: str, ctx: dict, has_image: bool = False) -> bool:
+    """Detect clearly off-topic general trivia/math/coding queries unrelated to pets or care."""
+    if has_image or not norm_q:
+        return False
+    pet = ctx["pet"]
+    pet_terms = {
+        "pet", "pets", "dog", "dogs", "puppy", "cat", "cats", "kitten", "rabbit", "bunny",
+        "bird", "parrot", "fish", "betta", "goldfish", "reptile", "gecko", "dragon",
+        "hamster", "guinea", "ferret", "vet", "veterinary", "animal", "paw", "paws",
+        "fur", "coat", "ear", "ears", "eye", "eyes", "stool", "poop", "pee", "urine",
+        "vomit", "vomiting", "diarrhea", "appetite", "eating", "eat", "food", "feed",
+        "diet", "kibble", "treat", "water", "drink", "drinking", "vaccine", "shot",
+        "flea", "tick", "worm", "medication", "med", "medicine", "dose", "dosage",
+        "allerg", "itch", "scratch", "limp", "pain", "sick", "fever", "cough", "breath",
+        "sleepy", "letharg", "weird", "symptom", "triage", "toxic", "poison", "chocolate",
+        "xylitol", "grape", "raisin", "lily", "lilies", "onion", "garlic", "avocado",
+        "ibuprofen", "tylenol", "behavior", "bark", "meow", "bite", "litter", "crate",
+        "tank", "cage", "hay", "weight", "care", "health", "check", "summary", "hi", "hello", "hey",
+    }
+    pet_name_l = (pet.get("name") or "").lower().strip()
+    if pet_name_l and pet_name_l in norm_q:
+        return False
+    if any(t in norm_q for t in pet_terms):
+        return False
+    words = re.findall(r"[a-z]+", norm_q)
+    return len(words) >= 3
+
+
+def build_follow_up_questions(norm_q: str, pet: dict, urgency: str, is_non_pet: bool = False, has_red_flags: bool = False) -> list[str]:
+    """Return 3 concise tappable follow-up questions for vague or symptom queries."""
+    name = pet.get("name") or "your pet"
+    if is_non_pet:
+        return [
+            f"Give me a care summary for {name}",
+            f"Which human foods are toxic to {name}?",
+            f"How much water should {name} drink daily?",
+        ]
+    if has_red_flags or urgency == "Now":
+        return [
+            f"What should I tell the 24h ER about {name}?",
+            f"Send {name}'s case summary to a human vet",
+        ]
+    if any(k in norm_q for k in ("not eating", "appetite", "refus", "weird", "off", "sleepy", "letharg")):
+        return [
+            f"How long has {name} been like this?",
+            f"Any vomiting or diarrhea for {name}?",
+            f"Is {name} still drinking water normally?",
+        ]
+    if any(k in norm_q for k in ("vomit", "diarrhea", "poop", "stool")):
+        return [
+            f"How many times has {name} vomited or had diarrhea?",
+            f"Is there any blood or severe lethargy in {name}?",
+            f"Could {name} have eaten trash or a toxin?",
+        ]
+    return [
+        f"Any appetite or water changes for {name}?",
+        f"How should I monitor {name} over the next 24 hours?",
+    ]
+
+
+def _article_reference_url(article: dict) -> str:
+    title_l = (article.get("source_title") or "").lower()
+    if "aspca" in title_l or "toxin" in title_l or "poison" in title_l:
+        return "https://www.aspca.org/pet-care/animal-poison-control"
+    if "wsava" in title_l:
+        return "https://wsava.org/global-guidelines/"
+    if "aaha" in title_l:
+        return "https://www.aaha.org/resources/"
+    if "aafp" in title_l or "feline" in title_l:
+        return "https://catfriendly.com/"
+    return "https://www.merckvetmanual.com/"
+
+
 def generate_builtin_clinical_response(
     ctx: dict,
     user_message: str,
@@ -1393,16 +1712,24 @@ def generate_builtin_clinical_response(
     species = pet["species"]
     species_label = species_info.get("label", species)
     breed_name = breed_info.get("name", pet["breed"])
-    q = (user_message or "").lower()
+    q = normalize_pet_query(user_message)
     findings = web_findings if web_findings is not None else extract_relevant_findings(
         user_message, species_label, pet["name"], web_results or [], limit=3
     )
 
-    # Carry forward context on short follow-up questions
-    if len(q.split()) <= 6 and ctx.get("history"):
+    # Carry forward context only on short fragment follow-ups (e.g. "since yesterday", "yes twice")
+    if len(q.split()) <= 4 and not any(k in q for k in ("weird", "vomit", "diarrhea", "eat", "chocolate", "capital", "who", "what")) and ctx.get("history"):
         prev_user_msgs = [h["content"].lower() for h in ctx["history"] if h["role"] == "user"]
         if prev_user_msgs:
-            q = f"{q} {prev_user_msgs[-1]}"
+            q = f"{q} {normalize_pet_query(prev_user_msgs[-1])}"
+
+    # 0. Non-Pet Query Scope Guard
+    if is_non_pet_query(q, ctx, has_image=has_image):
+        reply = (
+            f"I'm **Furry Friend**, a dedicated pet care and veterinary triage assistant for **{pet['name']}** ({breed_name} {species_label}). "
+            f"I don't answer general trivia or off-topic questions, so please ask me about **{pet['name']}'s** symptoms, safe foods, toxins, medications, behavior, or care!"
+        )
+        return reply, ""
 
     # 1. Emergency Red Flag Escalation
     if red_flags:
@@ -1417,19 +1744,18 @@ def generate_builtin_clinical_response(
         else:
             first_aid = f"Keep {pet['name']} calm and warm; do **not** induce vomiting or give human medications unless a vet instructs you."
         text = (
-            f"### 🚨 Urgency Classification: **NOW** (Immediate Emergency Care)\n\n"
-            f"**Personalized Assessment for {pet['name']}** ({breed_name} {species_label}, {pet['weight_kg']} kg):\n"
-            f"- Critical warning signs detected: **{flag_names}**.\n\n"
-            f"**Immediate Emergency Actions:**\n"
-            f"- **Go to the nearest 24-hour emergency veterinary hospital right now** using the Emergency Routing panel above.\n"
-            f"- Call ahead while en route so the triage team can prepare diagnostics, stabilization, or pain relief.\n"
+            f"### Urgency: **NOW** (Immediate Emergency Care)\n\n"
+            f"**Likely Cause / Trigger:** Critical warning signs detected (**{flag_names}**).\n\n"
+            f"**What To Do Right Now:**\n"
+            f"- **Go to the nearest 24-hour emergency veterinary hospital immediately** using the ER card above.\n"
+            f"- Call ahead while en route so the triage team can prepare oxygen, stabilization, or decontamination.\n"
             f"- {first_aid}\n"
         )
         if pet.get("medications") and personalize:
             text += f"- Bring {pet['name']}'s active medication list: **{pet['medications']}**.\n"
         if pet.get("allergies") and personalize:
-            text += f"- Inform the ER team of documented allergies/sensitivities: **{pet['allergies']}**.\n"
-        text += "\n*Medical Disclaimer: Furry Friend provides general triage guidance only and cannot diagnose or prescribe. Click **Talk to Human Vet** to send this summary directly.*"
+            text += f"- Inform the ER team of documented allergies: **{pet['allergies']}**.\n"
+        text += "\n**When To Call a Vet:** Call the 24h ER or Poison Control **immediately** before leaving."
         return text, "Now"
 
     # 2. Enhanced Photo-Based Check + Real Image Telemetry
@@ -1470,13 +1796,12 @@ def generate_builtin_clinical_response(
             extra_block = "\n" + extra_block
 
         text = (
-            f"### 📸 Photo Pre-Screen — **{area.title()}** ({pet['name']}) | Urgency: **{urgency}**\n\n"
-            f"**Preliminary Visual & Clinical Guidance:**\n"
-            f"- **What to check closely:** {guide}"
+            f"### Photo Pre-Screen — **{area.title()}** ({pet['name']}) | Urgency: **{urgency}**\n\n"
+            f"**What To Check & Do At Home:**\n"
+            f"- {guide}"
             f"{extra_block}\n"
-            f"- **When to escalate Now/Soon:** Rapidly spreading redness, bleeding, foul discharge, squinting, fever/lethargy, or appetite loss.\n\n"
-            f"> *Tip: For full AI vision commentary on fine skin/eye textures, add a multimodal API key (**Gemini**, **GPT-4o**, or **Claude**) in **LLM Settings**, or click **Talk to Human Vet** to share this photo.*\n\n"
-            f"*Disclaimer: Photo checks provide preliminary educational guidance only and cannot diagnose.*"
+            f"- **When To Call a Vet:** Rapidly spreading redness, bleeding, foul discharge, squinting, fever/lethargy, or appetite loss.\n\n"
+            f"*Tip: Upload follow-up photos over time to compare healing with the Before/After slider in Health & Wellness.*"
         )
         return text, urgency
 
@@ -1626,7 +1951,8 @@ def generate_builtin_clinical_response(
     is_clinical_symptom = any(s in q for s in (
         "vomit", "diarrhea", "stool", "poop", "appetite", "sick", "cough", "limp", "letharg",
         "eye", "urine", "pee", "tank", "water", "uvb", "stasis", "not eat", "hasn't eat",
-        "haven't eat", "has not eat", "won't eat", "refus", "isn't eat", "sleepy",
+        "haven't eat", "has not eat", "won't eat", "refus", "isn't eat", "sleepy", "weird",
+        "off today", "acting strange", "not himself", "not herself",
     ))
 
     if is_portion_query:
@@ -1734,8 +2060,30 @@ def generate_builtin_clinical_response(
             care_steps.append("**Rabbit GI Alert:** Offer fresh grass hay immediately and track fecal pellets; >8–12h without eating or pooping needs exotic vet care.")
             watch_signs.append("No poop pellets or hay refusal >8–12 hours, loud teeth grinding, head tilt, or hunched stillness.")
         else:
-            direct_answer = f"**Monitor {pet['name']} ({breed_name}, {pet['age_stage']}) across appetite, water intake, stool/urine, and energy—book a Soon vet visit if >24h.**"
-            care_steps.append(f"**Home Triage ({age_stage.title()}):** Keep hydrated with fresh water and use **🩺 Triage** if symptoms persist.")
+            if any(k in q for k in ("not eating", "appetite", "refus")):
+                urgency = "Soon"
+                direct_answer = (
+                    f"**Likely Causes for {pet['name']} Not Eating:** Mild stomach upset, stress/routine change, dental discomfort, fever, or early illness. "
+                    f"Because {pet['name']} ({breed_name}, {pet['age_stage']}) is skipping meals, plan a vet check if this lasts >24 hours."
+                )
+                care_steps.append("**What To Do At Home:** Keep fresh water accessible, offer a small plain meal (no rich treats), and track any vomiting, diarrhea, or hiding.")
+                care_steps.append("**Quick Clarifiers:** Note how long meals have been skipped and whether water intake is still normal (tap a follow-up chip below).")
+            elif any(k in q for k in ("vomit", "diarrhea")):
+                urgency = "Soon"
+                direct_answer = (
+                    f"**Likely Causes for {pet['name']}'s Stomach Upset:** Dietary indiscretion, sudden food change, GI irritation, parasites, or toxin/foreign-body ingestion."
+                )
+                care_steps.append("**What To Do At Home:** Keep fresh water available in small frequent sips, pause rich treats, and watch stool/vomit frequency closely.")
+                care_steps.append("**Medication Safety:** Never give human anti-diarrheal or nausea drugs without a veterinarian's explicit guidance.")
+            elif any(k in q for k in ("weird", "strange", "off today", "not himself", "not herself")):
+                direct_answer = (
+                    f"**When {pet['name']} Seems 'Off' or Acts Differently:** Common triggers include mild pain, nausea, ear/tooth discomfort, stress, or early infection."
+                )
+                care_steps.append("**What To Do At Home:** Check appetite, water intake, stool/urine output, gum color (pink vs. pale), and response to gentle touch.")
+                care_steps.append("**Tell Me More:** Tap a quick follow-up below (or use **Triage**) so we can narrow down the urgency.")
+            else:
+                direct_answer = f"**Likely Causes & Home Plan for {pet['name']} ({breed_name}, {pet['age_stage']}):** Monitor appetite, water intake, stool/urine, and energy closely—schedule a **Soon** vet visit if signs persist >24h."
+                care_steps.append(f"**What To Do At Home:** Keep hydrated with fresh water, rest quietly, and run the 6-step **Triage** tool if symptoms continue.")
             watch_signs.append("Blood in vomit/stool, straining without urine, repeated retching, pale gums, or worsening lethargy.")
         if advisories["conditions"]:
             care_steps.append(f"**Profile Watch:** Factor in **{advisories['conditions']}** when judging severity.")
@@ -1799,15 +2147,14 @@ def generate_builtin_clinical_response(
     if advisories["medications"] and not any("med" in s.lower() for s in care_steps) and len(care_steps) < 3:
         care_steps.append(f"**Meds Safety:** Confirm no conflict with *{advisories['medications']}*.")
 
-    # Compact summary-form pet-chatbot response (easy to scan in 5 seconds)
+    # Structured scannable reply (Urgency -> Likely Causes -> Home Care -> When to Call a Vet)
     compact_steps = care_steps[:3]
     steps_md = "\n".join(f"- {p}" for p in compact_steps)
     watch_line = watch_signs[0]
     text = (
         f"{direct_answer}\n\n"
         f"{steps_md}\n"
-        f"- **Vet Watch:** {watch_line}\n\n"
-        f"> **Urgency: {urgency}** — *Educational guide only; consult a vet for diagnosis/dosing.*"
+        f"- **When To Call a Vet:** {watch_line}"
     )
     return text, urgency
 
@@ -1888,6 +2235,180 @@ def evaluate_structured_triage(pet: dict, payload: dict) -> dict:
     }
 
 
+def build_urgency_reasoning(urgency: str, red_flags: list[dict], message: str, articles: list[dict], species: str = "") -> str:
+    """Build a transparent, owner-readable explanation for why a triage urgency tier was chosen."""
+    parts = []
+    if red_flags:
+        cats = ", ".join(rf.get("category", "Red Flag") for rf in red_flags)
+        parts.append(f"Matched urgent emergency signal(s): {cats}.")
+    elif urgency == "Now":
+        parts.append("Clinical text indicates an acute or potentially life-threatening symptom requiring immediate 24-hour veterinary assessment.")
+    elif urgency == "Soon":
+        msg_l = (message or "").lower()
+        cues = []
+        for word, label in (
+            ("vomit", "vomiting"), ("diarrhea", "diarrhea"), ("eat", "reduced appetite"),
+            ("appetite", "appetite change"), ("poop", "stool/bowel change"), ("limp", "limping/pain"),
+            ("ear", "ear irritation"), ("eye", "eye irritation"), ("scratch", "skin/itch"),
+            ("letharg", "lethargy"), ("urine", "urinary symptoms"),
+        ):
+            if word in msg_l and label not in cues:
+                cues.append(label)
+        cue_txt = ", ".join(cues[:4]) if cues else "persistent or multi-system symptom cues"
+        parts.append(f"Classified as Soon (24–48h vet review) due to {cue_txt} without immediate red-flag collapse.")
+    else:
+        parts.append("Classified as Monitor because no acute red-flag or urgent clinical cues were detected in this message.")
+
+    if species in ("rabbit", "bird", "reptile", "fish", "small_mammal"):
+        parts.append(f"Species context ({species}) is factored in because small/exotic pets mask illness until advanced.")
+    if articles:
+        titles = "; ".join(a.get("source_title", "") for a in articles[:2] if a.get("source_title"))
+        if titles:
+            parts.append(f"Grounded against: {titles}.")
+    return " ".join(parts)
+
+
+def get_latest_consent(conn: sqlite3.Connection) -> dict:
+    row = conn.execute(
+        "SELECT version, accepted_at FROM consent_logs WHERE version = ? ORDER BY id DESC LIMIT 1",
+        (CONSENT_VERSION,),
+    ).fetchone()
+    if row:
+        return {"accepted": True, "version": row["version"], "accepted_at": row["accepted_at"]}
+    return {"accepted": False, "version": CONSENT_VERSION, "accepted_at": ""}
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return round(2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a)), 2)
+
+
+def lookup_nearby_er_clinics(lat: float | None, lon: float | None, query_text: str = "") -> dict:
+    """Query OpenStreetMap Nominatim + Overpass for real veterinary clinics with phone numbers."""
+    resolved_label = ""
+    if (lat is None or lon is None) and query_text.strip():
+        try:
+            q_url = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode({
+                "format": "json",
+                "limit": 1,
+                "q": query_text.strip(),
+            })
+            req = urllib.request.Request(q_url, headers={"User-Agent": "FurryFriendPetCare/1.0"})
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                geo = json.loads(resp.read().decode("utf-8"))
+            if geo:
+                lat = float(geo[0]["lat"])
+                lon = float(geo[0]["lon"])
+                resolved_label = geo[0].get("display_name", query_text.strip())
+            else:
+                return {
+                    "clinics": [],
+                    "fallback_directory": EMERGENCY_DIRECTORY,
+                    "note": f"Could not find location '{query_text.strip()}'. Try a city + state or postal code.",
+                }
+        except Exception:
+            return {
+                "clinics": [],
+                "fallback_directory": EMERGENCY_DIRECTORY,
+                "note": "Location geocoding is temporarily unreachable. Use the Maps link or hotlines below.",
+            }
+
+    if lat is None or lon is None:
+        return {"clinics": [], "fallback_directory": EMERGENCY_DIRECTORY, "note": "Latitude/longitude or location query required."}
+
+    overpass_q = (
+        f'[out:json][timeout:8];('
+        f'node["amenity"="veterinary"](around:25000,{lat},{lon});'
+        f'way["amenity"="veterinary"](around:25000,{lat},{lon});'
+        f');out center tags;'
+    )
+    endpoints = (
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+    )
+    elements = None
+    for ep in endpoints:
+        try:
+            req = urllib.request.Request(
+                ep,
+                data=overpass_q.encode("utf-8"),
+                headers={"User-Agent": "FurryFriendPetCare/1.0", "Content-Type": "text/plain; charset=utf-8"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=9) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+                elements = payload.get("elements", [])
+                break
+        except Exception:
+            continue
+
+    if elements is None:
+        return {
+            "clinics": [],
+            "lat": lat,
+            "lon": lon,
+            "resolved_label": resolved_label,
+            "fallback_directory": EMERGENCY_DIRECTORY,
+            "note": "Live clinic directory lookup is unavailable offline or rate-limited. Use the Google Maps link and 24/7 hotlines below.",
+        }
+
+    clinics = []
+    seen = set()
+    for el in elements:
+        tags = el.get("tags") or {}
+        name = (tags.get("name") or "Veterinary Clinic").strip()
+        elat = el.get("lat") if el.get("lat") is not None else (el.get("center") or {}).get("lat")
+        elon = el.get("lon") if el.get("lon") is not None else (el.get("center") or {}).get("lon")
+        if elat is None or elon is None:
+            continue
+        key = (name.lower(), round(float(elat), 3), round(float(elon), 3))
+        if key in seen:
+            continue
+        seen.add(key)
+
+        phone = (tags.get("phone") or tags.get("contact:phone") or tags.get("contact:mobile") or "").strip()
+        hours = (tags.get("opening_hours") or "").strip()
+        is_er = (
+            tags.get("emergency") == "yes"
+            or "24/7" in hours
+            or any(k in name.lower() for k in ("emergency", "24", "critical", "urgent", "er ", "specialty"))
+        )
+        addr_parts = [
+            " ".join(p for p in (tags.get("addr:housenumber", ""), tags.get("addr:street", "")) if p).strip(),
+            tags.get("addr:city", ""),
+            tags.get("addr:postcode", ""),
+        ]
+        address = ", ".join(p for p in addr_parts if p)
+        dist_km = _haversine_km(lat, lon, float(elat), float(elon))
+        clinics.append({
+            "name": name,
+            "phone": phone,
+            "hours": hours or ("24/7 suspected" if is_er else "Call to confirm hours"),
+            "is_emergency": is_er,
+            "address": address or "Address on map pin",
+            "distance_km": dist_km,
+            "distance_mi": round(dist_km * 0.621371, 1),
+            "lat": float(elat),
+            "lon": float(elon),
+            "maps_url": f"https://www.google.com/maps/search/?api=1&query={elat},{elon}",
+            "website": (tags.get("website") or tags.get("contact:website") or "").strip(),
+        })
+
+    clinics.sort(key=lambda c: (not c["is_emergency"], not bool(c["phone"]), c["distance_km"]))
+    return {
+        "clinics": clinics[:15],
+        "lat": lat,
+        "lon": lon,
+        "resolved_label": resolved_label,
+        "source": "OpenStreetMap Live Veterinary Directory",
+        "fallback_directory": EMERGENCY_DIRECTORY,
+    }
+
+
 def evaluate_behavior_triage(pet: dict, payload: dict) -> dict:
     """Separate normal-but-frustrating behaviors from pain, fear, or medical flags."""
     behavior = (payload.get("behavior_desc") or "").lower()
@@ -1938,14 +2459,67 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
         # Keep console output clean
         pass
 
-    def _send_json(self, data: dict | list, status: int = 200) -> None:
+    def _send_json(self, data: dict | list, status: int = 200, extra_headers: list[tuple[str, str]] | None = None) -> None:
         body = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for hk, hv in (extra_headers or []):
+            self.send_header(hk, hv)
         self.end_headers()
         self.wfile.write(body)
+
+    def _get_session_token(self) -> str:
+        raw_cookie = self.headers.get("Cookie", "")
+        if not raw_cookie:
+            return ""
+        c = SimpleCookie()
+        try:
+            c.load(raw_cookie)
+        except Exception:
+            return ""
+        morsel = c.get("ff_session")
+        return morsel.value if morsel else ""
+
+    def _get_session_user(self, conn: sqlite3.Connection) -> dict | None:
+        token = self._get_session_token()
+        if not token:
+            return None
+        thash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        row = conn.execute(
+            """
+            SELECT u.id, u.email, u.display_name, u.household_id, h.name AS household_name, h.invite_code
+            FROM sessions s
+            JOIN users u ON u.id = s.user_id
+            JOIN households h ON h.id = u.household_id
+            WHERE s.token_hash = ? AND s.expires_at > ?
+            """,
+            (thash, datetime.utcnow().isoformat()),
+        ).fetchone()
+        if not row:
+            return None
+        user = dict(row)
+        members = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT display_name, email FROM users WHERE household_id = ? ORDER BY id ASC",
+                (user["household_id"],),
+            ).fetchall()
+        ]
+        user["members"] = members
+        return user
+
+    def _scope_household_id(self, conn: sqlite3.Connection) -> int | None:
+        u = self._get_session_user(conn)
+        return u["household_id"] if u else None
+
+    def _session_cookie_header(self, token: str, max_age: int = 2592000) -> tuple[str, str]:
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
+        return ("Set-Cookie", f"ff_session={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={max_age}{secure}")
+
+    def _clear_cookie_header(self) -> tuple[str, str]:
+        return ("Set-Cookie", "ff_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0")
 
     def _read_json(self) -> dict:
         length = int(self.headers.get("Content-Length", "0"))
@@ -1959,17 +2533,32 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
         path = parsed.path
 
         if path == "/healthz":
-            self._send_json({"ok": True, "service": "furry-friend"})
+            self._send_json({"ok": True, "service": "furry-friend", "boot_id": SERVER_BOOT_ID})
             return
 
         if path == "/api/bootstrap":
             with DB_LOCK:
                 conn = get_conn()
-                pets = [dict(r) for r in conn.execute("SELECT * FROM pets ORDER BY id ASC").fetchall()]
+                session_user = self._get_session_user(conn)
+                hid = session_user["household_id"] if session_user else None
+                if hid is None:
+                    pets = [dict(r) for r in conn.execute("SELECT * FROM pets WHERE household_id IS NULL ORDER BY id ASC").fetchall()]
+                else:
+                    pets = [dict(r) for r in conn.execute("SELECT * FROM pets WHERE household_id = ? ORDER BY id ASC", (hid,)).fetchall()]
                 settings = get_settings_dict(conn)
                 safe_settings = dict(settings)
-                has_key = bool(safe_settings.get("llm_api_key"))
-                safe_settings["llm_api_key_masked"] = "••••••••" + safe_settings["llm_api_key"][-4:] if len(safe_settings.get("llm_api_key", "")) > 4 else ("Configured" if has_key else "")
+                has_db_key = bool(safe_settings.get("llm_api_key"))
+                env_providers = get_configured_env_providers()
+                ui_keys_enabled = allow_ui_llm_keys()
+                safe_settings["client_key_input_enabled"] = ui_keys_enabled
+                safe_settings["configured_env_providers"] = env_providers
+                safe_settings["has_legacy_db_key"] = has_db_key
+                if ui_keys_enabled and has_db_key:
+                    safe_settings["llm_api_key_masked"] = "••••••••" + safe_settings["llm_api_key"][-4:] if len(safe_settings["llm_api_key"]) > 4 else "Configured"
+                elif env_providers:
+                    safe_settings["llm_api_key_masked"] = f"Server Env ({', '.join(env_providers)})"
+                else:
+                    safe_settings["llm_api_key_masked"] = ""
                 safe_settings.pop("llm_api_key", None)
 
                 pet_data = {}
@@ -1979,11 +2568,14 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                     for m in msgs:
                         m["sources"] = json.loads(m.pop("sources_json", "[]") or "[]")
                         m["red_flags"] = json.loads(m.pop("red_flags_json", "[]") or "[]")
+                        m["follow_ups"] = json.loads(m.pop("follow_ups_json", "[]") or "[]")
                     records = [dict(r) for r in conn.execute("SELECT * FROM health_records WHERE pet_id = ? ORDER BY record_date DESC, id DESC", (pid,)).fetchall()]
                     reminders = [dict(r) for r in conn.execute("SELECT * FROM reminders WHERE pet_id = ? ORDER BY id DESC", (pid,)).fetchall()]
                     habits = [dict(r) for r in conn.execute("SELECT * FROM habit_logs WHERE pet_id = ? ORDER BY id DESC", (pid,)).fetchall()]
                     behaviors = [dict(r) for r in conn.execute("SELECT * FROM behavior_logs WHERE pet_id = ? ORDER BY id DESC", (pid,)).fetchall()]
                     handoffs = [dict(r) for r in conn.execute("SELECT * FROM vet_handoffs WHERE pet_id = ? ORDER BY id DESC", (pid,)).fetchall()]
+                    ins_row = conn.execute("SELECT * FROM insurance_policies WHERE pet_id = ?", (pid,)).fetchone()
+                    expenses = [dict(r) for r in conn.execute("SELECT * FROM expenses WHERE pet_id = ? ORDER BY expense_date DESC, id DESC", (pid,)).fetchall()]
                     pet_data[str(pid)] = {
                         "messages": msgs,
                         "records": records,
@@ -1991,7 +2583,10 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                         "habits": habits,
                         "behaviors": behaviors,
                         "handoffs": handoffs,
+                        "insurance": dict(ins_row) if ins_row else None,
+                        "expenses": expenses,
                     }
+                consent_info = get_latest_consent(conn)
                 conn.close()
 
             port_num = self.server.server_port if hasattr(self.server, "server_port") else 8080
@@ -2001,12 +2596,88 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 "training_plans": TRAINING_PLANS,
                 "post_visit_protocols": POST_VISIT_PROTOCOLS,
                 "knowledge_base": VET_KNOWLEDGE_ARTICLES,
+                "toxic_substances": TOXIC_SUBSTANCES,
                 "emergency_directory": EMERGENCY_DIRECTORY,
+                "consent": consent_info,
+                "user": session_user,
+                "boot_id": SERVER_BOOT_ID,
+                "db_ephemeral_hint": bool(os.environ.get("RENDER") and not os.environ.get("FURRY_FRIEND_DB")),
                 "pets": pets,
                 "pet_data": pet_data,
                 "settings": safe_settings,
                 "network_urls": get_lan_urls(port_num),
                 "image_engine": "Pillow ROI + Exposure/Sharpness" if HAS_PIL else "Standard Metadata",
+            })
+            return
+
+        if path == "/api/toxins":
+            qs = parse_qs(parsed.query)
+            q = (qs.get("q", [""])[0] or "").strip().lower()
+            sp = (qs.get("species", [""])[0] or "").strip().lower()
+            matches = []
+            for item in TOXIC_SUBSTANCES:
+                if sp and sp != "all" and sp not in item["species"]:
+                    continue
+                hay = " ".join([
+                    item["name"],
+                    " ".join(item["aliases"]),
+                    item["mechanism"],
+                    item["symptoms"],
+                ]).lower()
+                if not q or q in hay:
+                    matches.append(item)
+            self._send_json({"toxins": matches})
+            return
+
+        if path == "/api/er-clinics":
+            qs = parse_qs(parsed.query)
+            q_loc = (qs.get("q", [""])[0] or "").strip()
+            lat_s = (qs.get("lat", [""])[0] or "").strip()
+            lon_s = (qs.get("lon", [""])[0] or "").strip()
+            lat_v = lon_v = None
+            if lat_s or lon_s:
+                try:
+                    lat_v = float(lat_s)
+                    lon_v = float(lon_s)
+                    if not (-90.0 <= lat_v <= 90.0 and -180.0 <= lon_v <= 180.0):
+                        raise ValueError("out of range")
+                except ValueError:
+                    self._send_json({"error": "Invalid lat/lon coordinates"}, 400)
+                    return
+            elif not q_loc:
+                self._send_json({"error": "Provide lat & lon or a location query 'q'"}, 400)
+                return
+            self._send_json(lookup_nearby_er_clinics(lat_v, lon_v, q_loc))
+            return
+
+        if path == "/api/privacy/export-all":
+            with DB_LOCK:
+                conn = get_conn()
+                hid = self._scope_household_id(conn)
+                if hid is None:
+                    pets = [dict(r) for r in conn.execute("SELECT * FROM pets WHERE household_id IS NULL ORDER BY id ASC").fetchall()]
+                else:
+                    pets = [dict(r) for r in conn.execute("SELECT * FROM pets WHERE household_id = ? ORDER BY id ASC", (hid,)).fetchall()]
+                bundle = []
+                for p in pets:
+                    pid = p["id"]
+                    bundle.append({
+                        "pet": p,
+                        "chat_history": [dict(r) for r in conn.execute("SELECT * FROM chat_messages WHERE pet_id = ? ORDER BY id ASC", (pid,)).fetchall()],
+                        "health_records": [dict(r) for r in conn.execute("SELECT * FROM health_records WHERE pet_id = ? ORDER BY id ASC", (pid,)).fetchall()],
+                        "reminders": [dict(r) for r in conn.execute("SELECT * FROM reminders WHERE pet_id = ? ORDER BY id ASC", (pid,)).fetchall()],
+                        "habit_logs": [dict(r) for r in conn.execute("SELECT * FROM habit_logs WHERE pet_id = ? ORDER BY id ASC", (pid,)).fetchall()],
+                        "behavior_logs": [dict(r) for r in conn.execute("SELECT * FROM behavior_logs WHERE pet_id = ? ORDER BY id ASC", (pid,)).fetchall()],
+                        "handoffs": [dict(r) for r in conn.execute("SELECT * FROM vet_handoffs WHERE pet_id = ? ORDER BY id ASC", (pid,)).fetchall()],
+                        "insurance": dict(r) if (r := conn.execute("SELECT * FROM insurance_policies WHERE pet_id = ?", (pid,)).fetchone()) else None,
+                        "expenses": [dict(r) for r in conn.execute("SELECT * FROM expenses WHERE pet_id = ? ORDER BY id ASC", (pid,)).fetchall()],
+                    })
+                conn.close()
+            self._send_json({
+                "schema_version": 2,
+                "app": "furry-friend",
+                "exported_at": now_iso(),
+                "pets": bundle,
             })
             return
 
@@ -2018,12 +2689,17 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 return
             with DB_LOCK:
                 conn = get_conn()
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pid, hid):
+                    conn.close()
+                    self._send_json({"error": "Pet not found"}, 404)
+                    return
                 ctx = get_pet_context(conn, pid)
                 if not ctx:
                     conn.close()
                     self._send_json({"error": "Pet not found"}, 404)
                     return
-                msgs = [dict(r) for r in conn.execute("SELECT id, role, content, urgency, created_at FROM chat_messages WHERE pet_id = ?", (pid,)).fetchall()]
+                msgs = [dict(r) for r in conn.execute("SELECT id, role, content, urgency, feedback, created_at FROM chat_messages WHERE pet_id = ?", (pid,)).fetchall()]
                 recs = [dict(r) for r in conn.execute("SELECT id, record_type, title, record_date, weight_kg, notes FROM health_records WHERE pet_id = ?", (pid,)).fetchall()]
                 rems = [dict(r) for r in conn.execute("SELECT * FROM reminders WHERE pet_id = ?", (pid,)).fetchall()]
                 habs = [dict(r) for r in conn.execute("SELECT * FROM habit_logs WHERE pet_id = ?", (pid,)).fetchall()]
@@ -2050,6 +2726,154 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
         path = parsed.path
         data = self._read_json()
 
+        if path == "/api/auth/register":
+            email = str(data.get("email") or "").strip().lower()
+            display_name = str(data.get("display_name") or "").strip() or (email.split("@")[0] if "@" in email else "Pet Owner")
+            password = str(data.get("password") or "")
+            invite_code = str(data.get("invite_code") or "").strip().upper()
+            household_name = str(data.get("household_name") or "").strip() or f"{display_name}'s Household"
+            claim_guest = bool(data.get("claim_guest_pets", True))
+
+            if not email or "@" not in email or len(password) < 6:
+                self._send_json({"error": "Valid email and password (min 6 characters) are required."}, 400)
+                return
+
+            token = secrets.token_urlsafe(32)
+            thash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            expires = (datetime.utcnow() + timedelta(days=30)).isoformat()
+
+            with DB_LOCK:
+                conn = get_conn()
+                if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
+                    conn.close()
+                    self._send_json({"error": "An account with this email already exists. Try signing in."}, 409)
+                    return
+                cur = conn.cursor()
+                if invite_code:
+                    hh = conn.execute("SELECT id FROM households WHERE invite_code = ?", (invite_code,)).fetchone()
+                    if not hh:
+                        conn.close()
+                        self._send_json({"error": "Invalid household invite code."}, 404)
+                        return
+                    hid = hh["id"]
+                else:
+                    code = _generate_invite_code(conn)
+                    cur.execute(
+                        "INSERT INTO households (name, invite_code, created_at) VALUES (?, ?, ?)",
+                        (household_name, code, now_iso()),
+                    )
+                    hid = cur.lastrowid
+                    if claim_guest:
+                        _copy_guest_pets_to_household(conn, hid)
+
+                cur.execute(
+                    "INSERT INTO users (email, display_name, password_hash, household_id, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (email, display_name, _hash_password(password), hid, now_iso()),
+                )
+                uid = cur.lastrowid
+                cur.execute(
+                    "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+                    (thash, uid, expires, now_iso()),
+                )
+                conn.commit()
+                user_row = dict(conn.execute(
+                    """
+                    SELECT u.id, u.email, u.display_name, u.household_id, h.name AS household_name, h.invite_code
+                    FROM users u JOIN households h ON h.id = u.household_id WHERE u.id = ?
+                    """,
+                    (uid,),
+                ).fetchone())
+                user_row["members"] = [dict(r) for r in conn.execute("SELECT display_name, email FROM users WHERE household_id = ?", (hid,)).fetchall()]
+                conn.close()
+
+            self._send_json({"ok": True, "user": user_row}, 201, extra_headers=[self._session_cookie_header(token)])
+            return
+
+        if path == "/api/auth/login":
+            email = str(data.get("email") or "").strip().lower()
+            password = str(data.get("password") or "")
+            if not email or not password:
+                self._send_json({"error": "Email and password required."}, 400)
+                return
+            token = secrets.token_urlsafe(32)
+            thash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            expires = (datetime.utcnow() + timedelta(days=30)).isoformat()
+            with DB_LOCK:
+                conn = get_conn()
+                row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+                if not row or not _verify_password(password, row["password_hash"]):
+                    conn.close()
+                    self._send_json({"error": "Invalid email or password."}, 401)
+                    return
+                conn.execute(
+                    "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+                    (thash, row["id"], expires, now_iso()),
+                )
+                conn.commit()
+                user_row = dict(conn.execute(
+                    """
+                    SELECT u.id, u.email, u.display_name, u.household_id, h.name AS household_name, h.invite_code
+                    FROM users u JOIN households h ON h.id = u.household_id WHERE u.id = ?
+                    """,
+                    (row["id"],),
+                ).fetchone())
+                user_row["members"] = [dict(r) for r in conn.execute("SELECT display_name, email FROM users WHERE household_id = ?", (user_row["household_id"],)).fetchall()]
+                conn.close()
+            self._send_json({"ok": True, "user": user_row}, 200, extra_headers=[self._session_cookie_header(token)])
+            return
+
+        if path == "/api/auth/logout":
+            token = self._get_session_token()
+            if token:
+                thash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+                with DB_LOCK:
+                    conn = get_conn()
+                    conn.execute("DELETE FROM sessions WHERE token_hash = ?", (thash,))
+                    conn.commit()
+                    conn.close()
+            self._send_json({"ok": True}, 200, extra_headers=[self._clear_cookie_header()])
+            return
+
+        if path == "/api/auth/household/join":
+            invite_code = str(data.get("invite_code") or "").strip().upper()
+            if not invite_code:
+                self._send_json({"error": "Invite code is required."}, 400)
+                return
+            with DB_LOCK:
+                conn = get_conn()
+                user = self._get_session_user(conn)
+                if not user:
+                    conn.close()
+                    self._send_json({"error": "Sign in required to join a household."}, 401)
+                    return
+                hh = conn.execute("SELECT * FROM households WHERE invite_code = ?", (invite_code,)).fetchone()
+                if not hh:
+                    conn.close()
+                    self._send_json({"error": "Household invite code not found."}, 404)
+                    return
+                conn.execute("UPDATE users SET household_id = ? WHERE id = ?", (hh["id"], user["id"]))
+                conn.commit()
+                updated = self._get_session_user(conn)
+                conn.close()
+            self._send_json({"ok": True, "user": updated})
+            return
+
+        if path == "/api/auth/household/rotate-code":
+            with DB_LOCK:
+                conn = get_conn()
+                user = self._get_session_user(conn)
+                if not user:
+                    conn.close()
+                    self._send_json({"error": "Sign in required."}, 401)
+                    return
+                new_code = _generate_invite_code(conn)
+                conn.execute("UPDATE households SET invite_code = ? WHERE id = ?", (new_code, user["household_id"]))
+                conn.commit()
+                updated = self._get_session_user(conn)
+                conn.close()
+            self._send_json({"ok": True, "invite_code": new_code, "user": updated})
+            return
+
         if path == "/api/pets":
             name = (data.get("name") or "").strip()
             species = data.get("species", "dog")
@@ -2062,11 +2886,12 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             weight_kg = float(data.get("weight_kg") or 5.0)
             with DB_LOCK:
                 conn = get_conn()
+                hid = self._scope_household_id(conn)
                 cur = conn.cursor()
                 cur.execute(
                     """
-                    INSERT INTO pets (name, species, breed, age_years, age_stage, weight_kg, allergies, conditions, medications, food, activity_level, lifestyle, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO pets (name, species, breed, age_years, age_stage, weight_kg, allergies, conditions, medications, food, activity_level, lifestyle, household_id, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         name,
@@ -2081,6 +2906,7 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                         data.get("food", ""),
                         data.get("activity_level", "Moderate"),
                         data.get("lifestyle", "Indoor"),
+                        hid,
                         now_iso(),
                     ),
                 )
@@ -2116,31 +2942,42 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
 
             with DB_LOCK:
                 conn = get_conn()
-                ctx = get_pet_context(conn, pet_id)
-                if not ctx:
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pet_id, hid):
                     conn.close()
                     self._send_json({"error": "Pet not found."}, 404)
                     return
+                ctx = get_pet_context(conn, pet_id)
                 settings = get_settings_dict(conn)
 
             personalize = settings.get("privacy_personalization", "true") == "true"
             retain_photo = settings.get("privacy_photo_retention", "true") == "true"
 
-            red_flags = detect_red_flags(message)
-            articles = retrieve_relevant_articles(ctx["pet"]["species"], f"{message} {body_area}", limit=3)
-            sources = [{"source_type": a["source_type"], "source_title": a["source_title"]} for a in articles]
+            norm_q = normalize_pet_query(message)
+            red_flags = detect_red_flags(norm_q)
+            articles = retrieve_relevant_articles(ctx["pet"]["species"], f"{norm_q} {body_area}", limit=3)
+            sources = [
+                {
+                    "source_type": a["source_type"],
+                    "source_title": a["source_title"],
+                    "summary": a["summary"],
+                    "url": _article_reference_url(a),
+                }
+                for a in articles
+            ]
             image_analysis = analyze_uploaded_image(image_data_url, body_area) if image_data_url else None
 
             web_enabled = settings.get("internet_search_enabled", "true") == "true"
             web_results = []
             web_findings = []
+            non_pet = is_non_pet_query(norm_q, ctx, has_image=bool(image_data_url))
 
             system_prompt = build_system_prompt(
                 ctx, articles, red_flags, personalize, body_area,
                 image_analysis=image_analysis,
             )
-            # For urgent red-flag emergencies under auto internet_ai, prioritize deterministic NOW ER triage immediately
-            if red_flags and settings.get("llm_provider", "internet_ai") == "internet_ai":
+            # For urgent red-flag emergencies under auto internet_ai (or off-topic queries), use deterministic handling immediately
+            if (red_flags and settings.get("llm_provider", "internet_ai") == "internet_ai") or non_pet:
                 llm_reply, llm_err = None, None
             else:
                 llm_reply, llm_err = call_external_llm(
@@ -2160,11 +2997,19 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                     urgency = "Soon"
             else:
                 # Only do a silent lookup for specific external clinical/medication queries when no active LLM replied
-                if web_enabled and message and not image_data_url and not red_flags and _needs_silent_web_lookup(message):
+                if web_enabled and message and not image_data_url and not red_flags and not non_pet and _needs_silent_web_lookup(norm_q):
                     sp_lbl = ctx["species_info"].get("label", ctx["pet"]["species"])
                     br_nm = ctx["breed_info"].get("name", ctx["pet"]["breed"])
                     web_results = search_web_context(message, sp_lbl, br_nm, pet_name=ctx["pet"]["name"])
                     web_findings = extract_relevant_findings(message, sp_lbl, ctx["pet"]["name"], web_results, limit=3)
+                    for wr in web_results[:3]:
+                        if wr.get("url"):
+                            sources.append({
+                                "source_type": wr.get("source_type", "Live Web Source"),
+                                "source_title": wr.get("source_title", "Web Reference"),
+                                "summary": wr.get("summary", ""),
+                                "url": wr.get("url", ""),
+                            })
                 reply_text, urgency = generate_builtin_clinical_response(
                     ctx,
                     message,
@@ -2178,8 +3023,16 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                     web_findings=web_findings,
                 )
                 if llm_err:
-                    reply_text += f"\n\n> *Note: {llm_err}*"
+                    reply_text += f"\n\n*Fallback note: {llm_err}*"
 
+            if non_pet:
+                sources = []
+                urgency_reason = ""
+            else:
+                urgency_reason = build_urgency_reasoning(urgency, red_flags, norm_q, articles, ctx["pet"].get("species", ""))
+
+            follow_ups = build_follow_up_questions(norm_q, ctx["pet"], urgency, is_non_pet=non_pet, has_red_flags=bool(red_flags))
+            engine_used = "Online LLM" if llm_reply else "Offline Clinical Engine"
             stored_img = image_data_url if (image_data_url and retain_photo and len(image_data_url) < 950000) else ""
 
             with DB_LOCK:
@@ -2187,27 +3040,33 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 cur = conn.cursor()
                 cur.execute(
                     """
-                    INSERT INTO chat_messages (pet_id, role, content, urgency, sources_json, red_flags_json, body_area, has_image, image_preview, created_at)
-                    VALUES (?, 'user', ?, '', '[]', '[]', ?, ?, ?, ?)
+                    INSERT INTO chat_messages (pet_id, role, content, urgency, urgency_reason, sources_json, red_flags_json, follow_ups_json, engine_used, body_area, has_image, image_preview, created_at)
+                    VALUES (?, 'user', ?, '', '', '[]', '[]', '[]', '', ?, ?, ?, ?)
                     """,
                     (pet_id, message or f"[Uploaded {body_area or 'care'} photo for visual check]", body_area, 1 if image_data_url else 0, stored_img, now_iso()),
                 )
+                user_msg_id = cur.lastrowid
                 cur.execute(
                     """
-                    INSERT INTO chat_messages (pet_id, role, content, urgency, sources_json, red_flags_json, body_area, has_image, image_preview, created_at)
-                    VALUES (?, 'assistant', ?, ?, ?, ?, ?, 0, '', ?)
+                    INSERT INTO chat_messages (pet_id, role, content, urgency, urgency_reason, sources_json, red_flags_json, follow_ups_json, engine_used, body_area, has_image, image_preview, created_at)
+                    VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?)
                     """,
-                    (pet_id, reply_text, urgency, json.dumps(sources), json.dumps(red_flags), body_area, now_iso()),
+                    (pet_id, reply_text, urgency, urgency_reason, json.dumps(sources), json.dumps(red_flags), json.dumps(follow_ups), engine_used, body_area, now_iso()),
                 )
+                assistant_msg_id = cur.lastrowid
                 conn.commit()
                 conn.close()
 
             self._send_json({
+                "user_message_id": user_msg_id,
+                "assistant_message_id": assistant_msg_id,
                 "reply": reply_text,
                 "urgency": urgency,
-                "engine_used": "Online LLM" if llm_reply else "Clinical Engine",
+                "urgency_reason": urgency_reason,
+                "engine_used": engine_used,
                 "sources": sources,
                 "red_flags": red_flags,
+                "follow_ups": follow_ups,
                 "image_analysis": image_analysis,
                 "emergency": bool(red_flags) or urgency == "Now",
                 "emergency_directory": EMERGENCY_DIRECTORY if (red_flags or urgency == "Now") else None,
@@ -2218,12 +3077,25 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             pet_id = int(data.get("pet_id") or 0)
             with DB_LOCK:
                 conn = get_conn()
-                ctx = get_pet_context(conn, pet_id)
-                if not ctx:
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pet_id, hid):
                     conn.close()
                     self._send_json({"error": "Pet not found"}, 404)
                     return
+                ctx = get_pet_context(conn, pet_id)
                 result = evaluate_structured_triage(ctx["pet"], data)
+                combined_q = " ".join(str(data.get(k) or "") for k in ("chief_complaint", "appetite", "bathroom", "injuries", "medications_exposure"))
+                triage_articles = retrieve_relevant_articles(ctx["pet"]["species"], combined_q, limit=2)
+                sources = [
+                    {"source_type": "Vet-Reviewed Article", "source_title": "AAHA / WSAVA Acute Symptom Triage Consensus", "summary": "Structured evaluation of appetite, hydration, elimination, energy, trauma, and toxin exposures to determine immediate ER vs 24–48h vs home monitoring urgency."},
+                    *[{"source_type": a["source_type"], "source_title": a["source_title"], "summary": a["summary"]} for a in triage_articles],
+                ]
+                urgency_reason = (
+                    f"Urgency '{result['urgency']}' assigned based on: {'; '.join(result['reasons'])}. "
+                    f"Grounded against: {'; '.join(s['source_title'] for s in sources)}."
+                )
+                result["urgency_reason"] = urgency_reason
+                result["sources"] = sources
                 summary_md = (
                     f"### Structured Symptom Triage — Urgency: **{result['urgency']}**\n"
                     f"**Chief Concern:** {data.get('chief_complaint') or 'General check'}\n"
@@ -2231,16 +3103,15 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                     f"- **Energy:** {data.get('energy')} | **Visible Signs:** {data.get('injuries')}\n"
                     f"- **Meds/Exposures:** {data.get('medications_exposure') or 'None reported'}\n\n"
                     f"**Next Step:** {result['recommended_action']}\n\n"
-                    f"*Key Factors:* {', '.join(result['reasons'])}"
+                    f"**Why this urgency?** {urgency_reason}"
                 )
-                sources = [{"source_type": "Vet-Reviewed Article", "source_title": "AAHA / WSAVA Acute Symptom Triage Consensus"}]
                 cur = conn.cursor()
                 cur.execute(
                     """
-                    INSERT INTO chat_messages (pet_id, role, content, urgency, sources_json, red_flags_json, created_at)
-                    VALUES (?, 'assistant', ?, ?, ?, ?, ?)
+                    INSERT INTO chat_messages (pet_id, role, content, urgency, urgency_reason, sources_json, red_flags_json, created_at)
+                    VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?)
                     """,
-                    (pet_id, summary_md, result["urgency"], json.dumps(sources), json.dumps(result["red_flags"]), now_iso()),
+                    (pet_id, summary_md, result["urgency"], urgency_reason, json.dumps(sources), json.dumps(result["red_flags"]), now_iso()),
                 )
                 conn.commit()
                 conn.close()
@@ -2256,6 +3127,11 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             wt_val = float(wt) if wt not in (None, "", 0, "0") else None
             with DB_LOCK:
                 conn = get_conn()
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pet_id, hid):
+                    conn.close()
+                    self._send_json({"error": "Pet not found"}, 404)
+                    return
                 cur = conn.cursor()
                 cur.execute(
                     """
@@ -2289,6 +3165,11 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 return
             with DB_LOCK:
                 conn = get_conn()
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pet_id, hid):
+                    conn.close()
+                    self._send_json({"error": "Pet not found"}, 404)
+                    return
                 cur = conn.cursor()
                 cur.execute(
                     """
@@ -2319,6 +3200,11 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 return
             with DB_LOCK:
                 conn = get_conn()
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pet_id, hid):
+                    conn.close()
+                    self._send_json({"error": "Pet not found"}, 404)
+                    return
                 cur = conn.cursor()
                 cur.execute(
                     """
@@ -2349,6 +3235,11 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 return
             with DB_LOCK:
                 conn = get_conn()
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pet_id, hid):
+                    conn.close()
+                    self._send_json({"error": "Pet not found"}, 404)
+                    return
                 cur = conn.cursor()
                 cur.execute(
                     """
@@ -2375,7 +3266,8 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             pet_id = int(data.get("pet_id") or 0)
             with DB_LOCK:
                 conn = get_conn()
-                ctx = get_pet_context(conn, pet_id)
+                hid = self._scope_household_id(conn)
+                ctx = get_pet_context(conn, pet_id) if pet_in_scope(conn, pet_id, hid) else None
                 conn.close()
             if not ctx:
                 self._send_json({"error": "Pet not found"}, 404)
@@ -2387,7 +3279,8 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             pet_id = int(data.get("pet_id") or 0)
             with DB_LOCK:
                 conn = get_conn()
-                ctx = get_pet_context(conn, pet_id)
+                hid = self._scope_household_id(conn)
+                ctx = get_pet_context(conn, pet_id) if pet_in_scope(conn, pet_id, hid) else None
                 conn.close()
             if not ctx:
                 self._send_json({"error": "Pet not found"}, 404)
@@ -2409,11 +3302,12 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             reason = (data.get("reason") or "Owner requested veterinarian review").strip()
             with DB_LOCK:
                 conn = get_conn()
-                ctx = get_pet_context(conn, pet_id)
-                if not ctx:
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pet_id, hid):
                     conn.close()
                     self._send_json({"error": "Pet not found"}, 404)
                     return
+                ctx = get_pet_context(conn, pet_id)
                 pet = ctx["pet"]
                 settings = get_settings_dict(conn)
                 if settings.get("privacy_vet_sharing", "true") != "true":
@@ -2455,6 +3349,367 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             self._send_json({"handoff": handoff}, 201)
             return
 
+        if path.startswith("/api/chat/") and path.endswith("/feedback"):
+            parts = path.split("/")
+            try:
+                msg_id = int(parts[3])
+            except (IndexError, ValueError):
+                self._send_json({"error": "Invalid message id"}, 400)
+                return
+            fb = str(data.get("feedback") or "").strip().lower()
+            if fb not in ("up", "down", ""):
+                self._send_json({"error": "feedback must be 'up', 'down', or ''"}, 400)
+                return
+            with DB_LOCK:
+                conn = get_conn()
+                hid = self._scope_household_id(conn)
+                row = conn.execute("SELECT id, pet_id FROM chat_messages WHERE id = ?", (msg_id,)).fetchone()
+                if not row or not pet_in_scope(conn, row["pet_id"], hid):
+                    conn.close()
+                    self._send_json({"error": "Message not found"}, 404)
+                    return
+                conn.execute("UPDATE chat_messages SET feedback = ? WHERE id = ?", (fb, msg_id))
+                conn.commit()
+                conn.close()
+            self._send_json({"ok": True, "id": msg_id, "feedback": fb})
+            return
+
+        if path == "/api/consent/accept":
+            version = str(data.get("version") or CONSENT_VERSION).strip() or CONSENT_VERSION
+            ua = (self.headers.get("User-Agent") or "")[:200]
+            accepted_at = now_iso()
+            with DB_LOCK:
+                conn = get_conn()
+                conn.execute(
+                    "INSERT INTO consent_logs (version, accepted_at, user_agent) VALUES (?, ?, ?)",
+                    (version, accepted_at, ua),
+                )
+                conn.commit()
+                conn.close()
+            self._send_json({"ok": True, "consent": {"accepted": True, "version": version, "accepted_at": accepted_at}})
+            return
+
+        if path == "/api/privacy/import":
+            entries = []
+            if isinstance(data.get("pets"), list):
+                entries = [e for e in data["pets"] if isinstance(e, dict) and isinstance(e.get("pet"), dict)]
+            elif isinstance(data.get("pet"), dict):
+                entries = [data]
+
+            if not entries:
+                self._send_json({"error": "Invalid backup format: expected 'pet' or 'pets' array."}, 400)
+                return
+
+            restored_pets = []
+            counts = {"pets": 0, "messages": 0, "records": 0, "reminders": 0, "habits": 0, "behaviors": 0, "handoffs": 0}
+            with DB_LOCK:
+                conn = get_conn()
+                hid = self._scope_household_id(conn)
+                cur = conn.cursor()
+                for entry in entries:
+                    p = entry.get("pet") or {}
+                    name = str(p.get("name") or "").strip()
+                    species = str(p.get("species") or "dog").strip().lower()
+                    if not name:
+                        continue
+                    if species not in SPECIES_CATALOG:
+                        species = "dog"
+                    cur.execute(
+                        """
+                        INSERT INTO pets (name, species, breed, age_years, age_stage, weight_kg, allergies, conditions, medications, food, activity_level, lifestyle, household_id, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            name,
+                            species,
+                            str(p.get("breed") or SPECIES_CATALOG[species]["breeds"][0]["id"]),
+                            float(p.get("age_years") or 2.0),
+                            str(p.get("age_stage") or "adult"),
+                            float(p.get("weight_kg") or 5.0),
+                            str(p.get("allergies") or ""),
+                            str(p.get("conditions") or ""),
+                            str(p.get("medications") or ""),
+                            str(p.get("food") or ""),
+                            str(p.get("activity_level") or "Moderate"),
+                            str(p.get("lifestyle") or "Indoor"),
+                            hid,
+                            str(p.get("created_at") or now_iso()),
+                        ),
+                    )
+                    new_pid = cur.lastrowid
+                    restored_pets.append({"id": new_pid, "name": name})
+                    counts["pets"] += 1
+
+                    for m in (entry.get("chat_history") or []):
+                        if not isinstance(m, dict) or not m.get("content"):
+                            continue
+                        src_json = m.get("sources_json") if isinstance(m.get("sources_json"), str) else json.dumps(m.get("sources") or [])
+                        rf_json = m.get("red_flags_json") if isinstance(m.get("red_flags_json"), str) else json.dumps(m.get("red_flags") or [])
+                        cur.execute(
+                            """
+                            INSERT INTO chat_messages (pet_id, role, content, urgency, urgency_reason, sources_json, red_flags_json, body_area, has_image, image_preview, feedback, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_pid,
+                                str(m.get("role") or "assistant"),
+                                str(m.get("content") or ""),
+                                str(m.get("urgency") or ""),
+                                str(m.get("urgency_reason") or ""),
+                                src_json,
+                                rf_json,
+                                str(m.get("body_area") or ""),
+                                int(m.get("has_image") or 0),
+                                str(m.get("image_preview") or ""),
+                                str(m.get("feedback") or ""),
+                                str(m.get("created_at") or now_iso()),
+                            ),
+                        )
+                        counts["messages"] += 1
+
+                    for rec in (entry.get("health_records") or []):
+                        if not isinstance(rec, dict) or not rec.get("title"):
+                            continue
+                        wt = rec.get("weight_kg")
+                        wt_val = float(wt) if wt not in (None, "", 0, "0") else None
+                        cur.execute(
+                            """
+                            INSERT INTO health_records (pet_id, record_type, title, record_date, weight_kg, notes, attachment_name, attachment_data, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_pid,
+                                str(rec.get("record_type") or "Health Record"),
+                                str(rec.get("title")),
+                                str(rec.get("record_date") or datetime.now().strftime("%Y-%m-%d")),
+                                wt_val,
+                                str(rec.get("notes") or ""),
+                                str(rec.get("attachment_name") or ""),
+                                str(rec.get("attachment_data") or ""),
+                                str(rec.get("created_at") or now_iso()),
+                            ),
+                        )
+                        counts["records"] += 1
+
+                    for rem in (entry.get("reminders") or []):
+                        if not isinstance(rem, dict) or not rem.get("title"):
+                            continue
+                        cur.execute(
+                            """
+                            INSERT INTO reminders (pet_id, reminder_type, title, dosage, frequency, next_due, refills_left, status, last_taken, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_pid,
+                                str(rem.get("reminder_type") or "Medication"),
+                                str(rem.get("title")),
+                                str(rem.get("dosage") or ""),
+                                str(rem.get("frequency") or "Monthly"),
+                                str(rem.get("next_due") or datetime.now().strftime("%Y-%m-%d")),
+                                int(rem.get("refills_left") if rem.get("refills_left") is not None else 2),
+                                str(rem.get("status") or "active"),
+                                str(rem.get("last_taken") or ""),
+                                str(rem.get("created_at") or now_iso()),
+                            ),
+                        )
+                        counts["reminders"] += 1
+
+                    for hab in (entry.get("habit_logs") or []):
+                        if not isinstance(hab, dict) or not hab.get("summary"):
+                            continue
+                        cur.execute(
+                            """
+                            INSERT INTO habit_logs (pet_id, category, summary, mood, stool_quality, appetite_score, reaction_notes, logged_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_pid,
+                                str(hab.get("category") or "Meals & Digestion"),
+                                str(hab.get("summary")),
+                                str(hab.get("mood") or "Calm"),
+                                str(hab.get("stool_quality") or "Normal"),
+                                str(hab.get("appetite_score") or "Normal"),
+                                str(hab.get("reaction_notes") or ""),
+                                str(hab.get("logged_at") or now_iso()),
+                            ),
+                        )
+                        counts["habits"] += 1
+
+                    for beh in (entry.get("behavior_logs") or []):
+                        if not isinstance(beh, dict) or not beh.get("title"):
+                            continue
+                        cur.execute(
+                            """
+                            INSERT INTO behavior_logs (pet_id, entry_type, title, trigger_text, outcome, triage_result, logged_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_pid,
+                                str(beh.get("entry_type") or "Behavior Observation"),
+                                str(beh.get("title")),
+                                str(beh.get("trigger_text") or ""),
+                                str(beh.get("outcome") or ""),
+                                str(beh.get("triage_result") or ""),
+                                str(beh.get("logged_at") or now_iso()),
+                            ),
+                        )
+                        counts["behaviors"] += 1
+
+                    for ho in (entry.get("handoffs") or []):
+                        if not isinstance(ho, dict) or not ho.get("summary_text"):
+                            continue
+                        cur.execute(
+                            """
+                            INSERT INTO vet_handoffs (pet_id, urgency, reason, summary_text, status, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_pid,
+                                str(ho.get("urgency") or "Soon"),
+                                str(ho.get("reason") or "Imported vet handoff"),
+                                str(ho.get("summary_text") or ""),
+                                str(ho.get("status") or "Queued for Veterinarian"),
+                                str(ho.get("created_at") or now_iso()),
+                            ),
+                        )
+                        counts["handoffs"] += 1
+
+                    ins = entry.get("insurance")
+                    if isinstance(ins, dict) and ins.get("provider"):
+                        cur.execute(
+                            """
+                            INSERT OR REPLACE INTO insurance_policies (pet_id, provider, policy_number, monthly_premium, annual_deductible, coverage_pct, renewal_date, emergency_phone, notes, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_pid,
+                                str(ins.get("provider")),
+                                str(ins.get("policy_number") or ""),
+                                float(ins.get("monthly_premium") or 0),
+                                float(ins.get("annual_deductible") or 0),
+                                int(ins.get("coverage_pct") or 80),
+                                str(ins.get("renewal_date") or ""),
+                                str(ins.get("emergency_phone") or ""),
+                                str(ins.get("notes") or ""),
+                                str(ins.get("updated_at") or now_iso()),
+                            ),
+                        )
+
+                    for ex in (entry.get("expenses") or []):
+                        if not isinstance(ex, dict) or not ex.get("title"):
+                            continue
+                        cur.execute(
+                            """
+                            INSERT INTO expenses (pet_id, category, title, amount, expense_date, reimbursed, claim_status, notes, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                new_pid,
+                                str(ex.get("category") or "Vet Visit"),
+                                str(ex.get("title")),
+                                float(ex.get("amount") or 0),
+                                str(ex.get("expense_date") or datetime.now().strftime("%Y-%m-%d")),
+                                float(ex.get("reimbursed") or 0),
+                                str(ex.get("claim_status") or "Not Claimed"),
+                                str(ex.get("notes") or ""),
+                                str(ex.get("created_at") or now_iso()),
+                            ),
+                        )
+
+                conn.commit()
+                conn.close()
+
+            if not restored_pets:
+                self._send_json({"error": "No valid pet profiles found in backup."}, 400)
+                return
+            self._send_json({"ok": True, "restored_pets": restored_pets, "counts": counts}, 201)
+            return
+
+        if path == "/api/insurance":
+            pet_id = int(data.get("pet_id") or 0)
+            provider = str(data.get("provider") or "").strip()
+            if not pet_id or not provider:
+                self._send_json({"error": "pet_id and provider required"}, 400)
+                return
+            with DB_LOCK:
+                conn = get_conn()
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pet_id, hid):
+                    conn.close()
+                    self._send_json({"error": "Pet not found"}, 404)
+                    return
+                conn.execute(
+                    """
+                    INSERT INTO insurance_policies (pet_id, provider, policy_number, monthly_premium, annual_deductible, coverage_pct, renewal_date, emergency_phone, notes, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(pet_id) DO UPDATE SET
+                        provider=excluded.provider,
+                        policy_number=excluded.policy_number,
+                        monthly_premium=excluded.monthly_premium,
+                        annual_deductible=excluded.annual_deductible,
+                        coverage_pct=excluded.coverage_pct,
+                        renewal_date=excluded.renewal_date,
+                        emergency_phone=excluded.emergency_phone,
+                        notes=excluded.notes,
+                        updated_at=excluded.updated_at
+                    """,
+                    (
+                        pet_id,
+                        provider,
+                        str(data.get("policy_number") or ""),
+                        float(data.get("monthly_premium") or 0),
+                        float(data.get("annual_deductible") or 0),
+                        int(data.get("coverage_pct") or 80),
+                        str(data.get("renewal_date") or ""),
+                        str(data.get("emergency_phone") or ""),
+                        str(data.get("notes") or ""),
+                        now_iso(),
+                    ),
+                )
+                conn.commit()
+                policy = dict(conn.execute("SELECT * FROM insurance_policies WHERE pet_id = ?", (pet_id,)).fetchone())
+                conn.close()
+            self._send_json({"insurance": policy}, 201)
+            return
+
+        if path == "/api/expenses":
+            pet_id = int(data.get("pet_id") or 0)
+            title = str(data.get("title") or "").strip()
+            amount = float(data.get("amount") or 0)
+            if not pet_id or not title or amount <= 0:
+                self._send_json({"error": "pet_id, title, and positive amount required"}, 400)
+                return
+            with DB_LOCK:
+                conn = get_conn()
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pet_id, hid):
+                    conn.close()
+                    self._send_json({"error": "Pet not found"}, 404)
+                    return
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    INSERT INTO expenses (pet_id, category, title, amount, expense_date, reimbursed, claim_status, notes, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        pet_id,
+                        str(data.get("category") or "Vet Visit"),
+                        title,
+                        round(amount, 2),
+                        str(data.get("expense_date") or datetime.now().strftime("%Y-%m-%d")),
+                        round(float(data.get("reimbursed") or 0), 2),
+                        str(data.get("claim_status") or "Not Claimed"),
+                        str(data.get("notes") or ""),
+                        now_iso(),
+                    ),
+                )
+                conn.commit()
+                item = dict(conn.execute("SELECT * FROM expenses WHERE id = ?", (cur.lastrowid,)).fetchone())
+                conn.close()
+            self._send_json({"expense": item}, 201)
+            return
+
         self._send_json({"error": "Endpoint not found"}, 404)
 
     def do_PUT(self) -> None:
@@ -2466,6 +3721,11 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             pid = int(path.rsplit("/", 1)[-1])
             with DB_LOCK:
                 conn = get_conn()
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pid, hid):
+                    conn.close()
+                    self._send_json({"error": "Pet not found"}, 404)
+                    return
                 cur = conn.cursor()
                 cur.execute(
                     """
@@ -2511,8 +3771,9 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             action = data.get("action", "taken")
             with DB_LOCK:
                 conn = get_conn()
+                hid = self._scope_household_id(conn)
                 rem = conn.execute("SELECT * FROM reminders WHERE id = ?", (rid,)).fetchone()
-                if not rem:
+                if not rem or not pet_in_scope(conn, rem["pet_id"], hid):
                     conn.close()
                     self._send_json({"error": "Reminder not found"}, 404)
                     return
@@ -2534,7 +3795,35 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             self._send_json({"reminder": updated})
             return
 
+        if path.startswith("/api/expenses/"):
+            eid = int(path.rsplit("/", 1)[-1])
+            with DB_LOCK:
+                conn = get_conn()
+                hid = self._scope_household_id(conn)
+                ex = conn.execute("SELECT * FROM expenses WHERE id = ?", (eid,)).fetchone()
+                if not ex or not pet_in_scope(conn, ex["pet_id"], hid):
+                    conn.close()
+                    self._send_json({"error": "Expense not found"}, 404)
+                    return
+                reimbursed = data.get("reimbursed")
+                claim_status = data.get("claim_status")
+                conn.execute(
+                    "UPDATE expenses SET reimbursed = COALESCE(?, reimbursed), claim_status = COALESCE(?, claim_status) WHERE id = ?",
+                    (float(reimbursed) if reimbursed is not None else None, str(claim_status) if claim_status is not None else None, eid),
+                )
+                conn.commit()
+                updated = dict(conn.execute("SELECT * FROM expenses WHERE id = ?", (eid,)).fetchone())
+                conn.close()
+            self._send_json({"expense": updated})
+            return
+
         if path == "/api/settings/llm":
+            incoming_key = data.get("llm_api_key")
+            if incoming_key is not None and incoming_key != "__KEEP__" and not allow_ui_llm_keys():
+                self._send_json({
+                    "error": "API keys are managed server-side via environment variables (GEMINI_API_KEY, GROQ_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY)."
+                }, 403)
+                return
             with DB_LOCK:
                 conn = get_conn()
                 for key in ("llm_provider", "llm_model", "ollama_url"):
@@ -2543,7 +3832,7 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
                 if "internet_search_enabled" in data:
                     val = "true" if data["internet_search_enabled"] in (True, "true", "1") else "false"
                     conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('internet_search_enabled', ?)", (val,))
-                if "llm_api_key" in data and data["llm_api_key"] != "__KEEP__":
+                if allow_ui_llm_keys() and "llm_api_key" in data and data["llm_api_key"] != "__KEEP__":
                     conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('llm_api_key', ?)", (str(data["llm_api_key"]),))
                 conn.commit()
                 conn.close()
@@ -2568,10 +3857,24 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
+        if path == "/api/settings/llm-key":
+            with DB_LOCK:
+                conn = get_conn()
+                conn.execute("UPDATE app_settings SET value = '' WHERE key = 'llm_api_key'")
+                conn.commit()
+                conn.close()
+            self._send_json({"ok": True, "cleared": True})
+            return
+
         if path.startswith("/api/pets/") and path.endswith("/chat"):
             pid = int(path.split("/")[3])
             with DB_LOCK:
                 conn = get_conn()
+                hid = self._scope_household_id(conn)
+                if not pet_in_scope(conn, pid, hid):
+                    conn.close()
+                    self._send_json({"error": "Pet not found"}, 404)
+                    return
                 conn.execute("DELETE FROM chat_messages WHERE pet_id = ?", (pid,))
                 conn.commit()
                 conn.close()
@@ -2580,13 +3883,17 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
 
         if path.startswith("/api/pets/"):
             pid = int(path.rsplit("/", 1)[-1])
-            self._wipe_pet_records(pid, delete_pet=True)
+            if not self._wipe_pet_records(pid, delete_pet=True):
+                self._send_json({"error": "Pet not found"}, 404)
+                return
             self._send_json({"deleted": pid})
             return
 
         if path.startswith("/api/privacy/wipe/"):
             pid = int(path.rsplit("/", 1)[-1])
-            self._wipe_pet_records(pid, delete_pet=False)
+            if not self._wipe_pet_records(pid, delete_pet=False):
+                self._send_json({"error": "Pet not found"}, 404)
+                return
             self._send_json({"wiped_history_for": pid})
             return
 
@@ -2596,12 +3903,19 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
             "/api/habits/": "habit_logs",
             "/api/behaviors/": "behavior_logs",
             "/api/chat/": "chat_messages",
+            "/api/expenses/": "expenses",
         }
         for prefix, table in table_map.items():
             if path.startswith(prefix):
                 item_id = int(path.rsplit("/", 1)[-1])
                 with DB_LOCK:
                     conn = get_conn()
+                    hid = self._scope_household_id(conn)
+                    row = conn.execute(f"SELECT pet_id FROM {table} WHERE id = ?", (item_id,)).fetchone()
+                    if not row or not pet_in_scope(conn, row["pet_id"], hid):
+                        conn.close()
+                        self._send_json({"error": "Item not found"}, 404)
+                        return
                     conn.execute(f"DELETE FROM {table} WHERE id = ?", (item_id,))
                     conn.commit()
                     conn.close()
@@ -2610,15 +3924,20 @@ class FurryFriendHandler(SimpleHTTPRequestHandler):
 
         self._send_json({"error": "Endpoint not found"}, 404)
 
-    def _wipe_pet_records(self, pid: int, delete_pet: bool) -> None:
+    def _wipe_pet_records(self, pid: int, delete_pet: bool) -> bool:
         with DB_LOCK:
             conn = get_conn()
-            for tbl in ("chat_messages", "health_records", "reminders", "habit_logs", "behavior_logs", "vet_handoffs"):
+            hid = self._scope_household_id(conn)
+            if not pet_in_scope(conn, pid, hid):
+                conn.close()
+                return False
+            for tbl in ("chat_messages", "health_records", "reminders", "habit_logs", "behavior_logs", "vet_handoffs", "insurance_policies", "expenses"):
                 conn.execute(f"DELETE FROM {tbl} WHERE pet_id = ?", (pid,))
             if delete_pet:
                 conn.execute("DELETE FROM pets WHERE id = ?", (pid,))
             conn.commit()
             conn.close()
+        return True
 
 
 def run_server(host: str = "0.0.0.0", port: int = 8080) -> None:

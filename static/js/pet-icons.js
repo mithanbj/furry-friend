@@ -5,19 +5,27 @@
  */
 
 window.PetIcons = (() => {
-  const wrap = (bg1, bg2, innerSvg, size = 48, className = '') => `
+  const wrap = (bg1, bg2, innerSvg, size = 48, className = '') => {
+    const uid = `${bg1.replace('#','')}_${bg2.replace('#','')}`;
+    return `
     <svg class="pet-svg-icon ${className}" width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <defs>
-        <linearGradient id="g_${bg1.replace('#','')}_${bg2.replace('#','')}" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="${bg1}" stop-opacity="0.34"/>
-          <stop offset="100%" stop-color="${bg2}" stop-opacity="0.18"/>
+        <linearGradient id="g_${uid}" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="${bg1}" stop-opacity="0.42"/>
+          <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.65"/>
+          <stop offset="100%" stop-color="${bg2}" stop-opacity="0.28"/>
+        </linearGradient>
+        <linearGradient id="s_${uid}" x1="16" y1="4" x2="48" y2="28" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+          <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
         </linearGradient>
       </defs>
-      <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#g_${bg1.replace('#','')}_${bg2.replace('#','')})" stroke="rgba(255,255,255,0.8)" stroke-width="1.5"/>
-      <ellipse cx="24" cy="12" rx="14" ry="5" fill="rgba(255,255,255,0.45)"/>
+      <rect x="2" y="2" width="60" height="60" rx="19" fill="url(#g_${uid})" stroke="rgba(255,255,255,0.95)" stroke-width="1.6"/>
+      <ellipse cx="28" cy="11" rx="18" ry="6" fill="url(#s_${uid})"/>
       ${innerSvg}
     </svg>
   `;
+  };
 
   // ---------- DOG BREED RENDERER ----------
   const dogPresets = {

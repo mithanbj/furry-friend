@@ -4,16 +4,51 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Furry Friend — AI Pet Care, Triage &amp; Wellness</title>
-  <meta name="theme-color" content="#0EA5E9" />
+  <meta name="theme-color" id="themeColorMeta" content="#0D9488" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('furry_friend_theme');
+        if (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) t = 'dark';
+        if (t === 'dark') {
+          document.documentElement.dataset.theme = 'dark';
+          var m = document.getElementById('themeColorMeta');
+          if (m) m.content = '#0b1220';
+        }
+      } catch (_) {}
+    })();
+  </script>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/app-icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
-  <!-- Animated Light Liquid Glass Aurora Backdrop -->
+  <div class="cold-start-overlay" id="coldStartOverlay" role="status" aria-live="polite">
+    <div class="cold-start-card glass-panel-strong">
+      <div class="paw-loader-wrap" aria-hidden="true">
+        <svg class="paw-loader" viewBox="0 0 64 64" fill="currentColor">
+          <circle class="paw-toe t1" cx="16" cy="24" r="6"/>
+          <circle class="paw-toe t2" cx="27" cy="15" r="6"/>
+          <circle class="paw-toe t3" cx="39" cy="15" r="6"/>
+          <circle class="paw-toe t4" cx="49" cy="24" r="6"/>
+          <path class="paw-pad" d="M32 27c-9 0-16 7-16 14 0 5 4 9 9 9 3 0 5-1 7-1s4 1 7 1c5 0 9-4 9-9 0-7-7-14-16-14z"/>
+        </svg>
+      </div>
+      <h2 class="cold-start-title">Connecting to Furry Friend</h2>
+      <p class="cold-start-sub" id="coldStartStatus">Loading clinical engine &amp; pet profiles…</p>
+      <div class="cold-start-bar"><div class="cold-start-fill"></div></div>
+      <div class="cold-start-timer" id="coldStartTimer">Elapsed: 0s</div>
+      <div class="cold-start-actions" id="coldStartActions" style="display:none;">
+        <button type="button" class="btn-primary btn-sm" id="btnRetryColdStart">Retry Connection</button>
+        <button type="button" class="btn-glass btn-sm" id="btnLoadOfflineSnapshot" style="display:none;">Open Offline Snapshot</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Living Light Liquid Glass Aurora Backdrop -->
   <div class="liquid-backdrop" aria-hidden="true">
     <div class="liquid-orb orb-1"></div>
     <div class="liquid-orb orb-2"></div>
@@ -22,76 +57,101 @@
   </div>
 
   <div class="app-shell">
-    <!-- Left Frosted Glass Navigation Rail -->
-    <aside class="sidebar glass-panel">
+    <!-- Floating Frosted Glass Top Dock -->
+    <aside class="sidebar glass-panel glass-dock">
       <div class="brand-header">
-        <img src="/app-icon.svg" alt="Furry Friend logo" class="brand-logo" />
+        <img src="/app-icon.svg" alt="Furry Friend" class="brand-logo" />
         <div>
           <div class="brand-title">Furry Friend</div>
-          <div class="brand-sub">AI Vet Care &amp; Triage</div>
+          <div class="brand-sub">Liquid Vet AI &amp; Care</div>
         </div>
       </div>
 
       <nav class="nav-list" aria-label="Main navigation">
         <button class="nav-item active" data-tab="chat">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14.5a2.5 2.5 0 0 1-2.5 2.5H8l-5 4V5.5A2.5 2.5 0 0 1 5.5 3h13A2.5 2.5 0 0 1 21 5.5z"/><path d="M8.5 9.5h7"/><path d="M8.5 13h4.5"/></svg>
           <span>AI Care Chat</span>
         </button>
         <button class="nav-item" data-tab="profiles">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="7" r="2.2"/><circle cx="5.5" cy="11.5" r="2"/><circle cx="18.5" cy="11.5" r="2"/><path d="M8.2 16.5c0-2.1 1.7-3.8 3.8-3.8s3.8 1.7 3.8 3.8c0 1.9-1.7 3-3.8 2.4-2.1.6-3.8-.5-3.8-2.4z"/></svg>
           <span>Pets &amp; Breeds</span>
         </button>
         <button class="nav-item" data-tab="wellness">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-4.5-9-9.5C1.2 7.2 4.6 3.5 8.5 4.4c1.6.4 2.8 1.4 3.5 2.6.7-1.2 1.9-2.2 3.5-2.6 3.9-.9 7.3 2.8 5.5 7.1-2 5-9 9.5-9 9.5z"/></svg>
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5s-7.5-4.7-9.2-9.6C1.4 6.9 4.7 3.5 8.5 4.3c1.6.3 2.8 1.3 3.5 2.5.7-1.2 1.9-2.2 3.5-2.5 3.8-.8 7.1 2.6 5.7 6.6-1.7 4.9-9.2 9.6-9.2 9.6z"/><path d="M8.5 11.5h2.2l1.2-2.2 1.5 4.2 1.2-2h1.9"/></svg>
           <span>Health &amp; Wellness</span>
         </button>
         <button class="nav-item" data-tab="behavior">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.4h7.6l-6.1 4.5 2.3 7.3L12 16.8l-6.2 4.4 2.3-7.3L2 9.4h7.6z"/></svg>
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.4L20 9.2l-4.2 3.9 1.1 5.9L12 16l-4.9 3 1.1-5.9L4 9.2l5.8-.8z"/></svg>
           <span>Behavior &amp; Train</span>
         </button>
         <button class="nav-item" data-tab="safety">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7.5-3.8 7.5-9.5V5.5L12 3 4.5 5.5v6C4.5 17.2 12 21 12 21z"/><path d="M9.5 12l1.8 1.8 3.5-3.8"/></svg>
           <span>Safety &amp; Privacy</span>
         </button>
       </nav>
 
       <div class="sidebar-pets">
         <div class="sidebar-section-label">
-          <span>Your Pets</span>
-          <button class="btn-soft btn-sm" id="btnQuickAddPet">+ Add</button>
+          <span>Pets</span>
+          <button class="btn-soft btn-sm btn-icon-round" id="btnQuickAddPet" title="Add new pet" aria-label="Add pet">+</button>
         </div>
         <div class="pet-pill-list" id="sidebarPetList"></div>
       </div>
     </aside>
 
-    <!-- Main Workspace -->
+    <!-- Main Content Workspace -->
     <main class="main-content">
-      <!-- Top Bar -->
+      <!-- Active Pet Focus Strip -->
       <header class="topbar glass-panel">
         <div class="active-pet-banner">
           <div class="active-pet-avatar" id="topbarPetIcon"></div>
           <div style="min-width:0;">
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <strong id="topbarPetName" style="font-size:1.06rem;">Loading pet...</strong>
+            <div class="topbar-title-row">
+              <strong id="topbarPetName" class="topbar-pet-name">
+                <svg class="ui-ico paw-inline-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="7" cy="9" r="2"/><circle cx="10.5" cy="6.2" r="2"/><circle cx="14.5" cy="6.2" r="2"/><circle cx="18" cy="9" r="2"/><path d="M12.5 11.5c-3 0-5.5 2.4-5.5 5 0 1.8 1.5 3.2 3.2 3.2 1 0 1.7-.4 2.3-.4s1.3.4 2.3.4c1.7 0 3.2-1.4 3.2-3.2 0-2.6-2.5-5-5.5-5z"/></svg>
+                Preparing pet profile…
+              </strong>
               <span class="tag" id="topbarPetBadge">Species</span>
+              <button type="button" class="health-status-chip health-good" id="topbarHealthChip" title="View health & wellness summary">
+                <span class="health-dot" aria-hidden="true"></span>
+                <span id="topbarHealthText">Good</span>
+              </button>
             </div>
             <div id="topbarPetMeta" class="topbar-meta-row"></div>
           </div>
         </div>
 
         <div class="topbar-actions">
-          <button class="llm-status-pill" id="btnOpenLlmModal" title="Configure LLM Provider (Gemini, OpenAI, Claude, Ollama)">
-            <span class="status-dot"></span>
-            <span id="llmStatusLabel">LLM: Built-in Vet Engine</span>
+          <button class="btn-glass btn-sm" id="btnAuthModal" type="button" title="Account, Cloud Sync & Household Sharing">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span id="authStatusLabel">Account / Sync</span>
           </button>
-          <button class="btn-glass btn-sm" id="btnEmergencyQuick">🚨 24/7 ER Routing</button>
-          <button class="btn-primary btn-sm" id="btnHumanOverride">👩‍⚕️ Talk to Human Vet</button>
+          <button class="btn-glass btn-sm theme-toggle-btn" id="btnThemeToggle" type="button" aria-label="Toggle dark mode" aria-pressed="false" title="Switch Light / Dark theme">
+            <svg class="ui-ico theme-ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg class="ui-ico theme-ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+            <span id="themeToggleLabel">Dark</span>
+          </button>
+          <button class="llm-status-pill" id="btnOpenLlmModal" title="Configure AI Model (Gemini, Groq, OpenAI, Claude, Ollama)">
+            <span class="status-dot"></span>
+            <span id="llmStatusLabel">LLM: Active AI</span>
+          </button>
+          <button class="btn-glass btn-sm" id="btnEmergencyQuick">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#e11d48" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            24/7 ER Routing
+          </button>
+          <button class="btn-primary btn-sm" id="btnHumanOverride">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3"/><path d="M8 15v1a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6v-4"/><circle cx="20" cy="10" r="2"/></svg>
+            Talk to Human Vet
+          </button>
         </div>
       </header>
 
-      <!-- Compact Medical Disclaimer Strip -->
+      <!-- Compact Disclaimer & Mobile Switcher -->
       <div class="disclaimer-strip">
-        <span>🛡️ General vet education only — cannot diagnose or prescribe.</span>
+        <span class="disclaimer-text">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          General veterinary education only — cannot diagnose or prescribe.
+        </span>
         <span style="display:flex; gap:8px; align-items:center;">
           <select class="glass-select mobile-pet-select" id="mobilePetSelect" aria-label="Switch active pet"></select>
         </span>
@@ -99,57 +159,111 @@
 
       <!-- Dynamic Red-Flag Emergency Routing Banner -->
       <section class="emergency-banner" id="emergencyBanner" role="alert">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+        <div class="er-header-row">
           <div>
-            <strong style="color:#be123c; font-size:1.02rem;">🚨 URGENT RED-FLAG DETECTED — SEEK IMMEDIATE 24-HOUR VETERINARY CARE</strong>
-            <p id="emergencyBannerDetail" style="margin:6px 0 8px; font-size:0.88rem; color:#881337;"></p>
+            <strong class="er-title">
+              <svg class="ui-ico ui-ico-lg" viewBox="0 0 24 24" fill="none" stroke="#be123c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              URGENT RED-FLAG DETECTED — SEEK IMMEDIATE 24-HOUR VETERINARY CARE
+            </strong>
+            <p id="emergencyBannerDetail" class="er-detail"></p>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <a class="btn-danger btn-sm" href="https://www.google.com/maps/search/24+hour+emergency+animal+hospital+near+me" target="_blank" rel="noopener">📍 Find Nearest 24h ER</a>
+            <button class="btn-danger btn-sm" id="btnBannerFindEr" type="button">
+              <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+              Locate Nearby 24h ER (GPS)
+            </button>
+            <a class="btn-glass btn-sm" href="https://www.google.com/maps/search/24+hour+emergency+animal+hospital+near+me" target="_blank" rel="noopener">
+              Google Maps Search
+            </a>
             <button class="btn-glass btn-sm" id="btnDismissEmergency">Hide Alert</button>
           </div>
         </div>
-        <div id="emergencyHotlinesInline" style="display:flex; gap:10px; flex-wrap:wrap; margin-top:6px;"></div>
+        <div id="emergencyHotlinesInline" class="er-hotlines-row"></div>
+        <div id="bannerErResults" class="er-live-results"></div>
       </section>
 
       <!-- ===================== TAB 1: AI CARE CHAT & TRIAGE ===================== -->
       <section class="tab-view active" id="tab-chat">
         <div class="chat-layout">
-          <!-- Sleek Single-Row Context & Quick Tools Bar -->
           <div class="chat-context-strip glass-panel">
             <div class="chat-ctx-left">
-              <span class="tag tag-mint" id="memoryStateTag">Memory Active</span>
+              <span class="tag tag-mint" id="memoryStateTag">Personalized</span>
               <div id="chatPetContextCard" class="context-chip-row"></div>
             </div>
             <div class="quick-tools-row">
-              <button class="btn-glass btn-sm" id="btnOpenTriageSide">🩺 Triage</button>
-              <button class="btn-glass btn-sm" id="btnOpenHandoffSide">👩‍⚕️ Vet Handoff</button>
-              <button class="btn-glass btn-sm" id="btnGotoHabitsSide">📝 Log Habit</button>
-              <span class="tag tag-rose" title="Auto-escalates breathing trouble, seizures, bleeding, poisoning, bloat, urinary block, rabbit GI stasis, or bird tail-bobbing.">🚨 Auto-ER</span>
+              <button class="btn-glass btn-sm" id="btnOpenTriageSide">
+                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                Triage
+              </button>
+              <button class="btn-glass btn-sm" id="btnOpenToxinModal" type="button">
+                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#e11d48" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                Toxin Check
+              </button>
+              <button class="btn-glass btn-sm" id="btnOpenHandoffSide">
+                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+                Vet Handoff
+              </button>
+              <button class="btn-glass btn-sm" id="btnGotoHabitsSide">
+                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                Log Habit
+              </button>
+              <span class="tag tag-rose" title="Auto-escalates breathing distress, seizures, bleeding, fractures, poisoning, bloat, urinary block, or rabbit GI stasis.">Auto-ER Guard</span>
+            </div>
+          </div>
+
+          <!-- Compact Pet Care Dashboard Home Strip -->
+          <div class="dashboard-home-strip" id="dashboardHomeStrip" aria-label="Today's pet care snapshot">
+            <button type="button" class="dash-card glass-card" id="dashCardVaccine">
+              <div class="dash-card-label">Next Vaccine / Med</div>
+              <div class="dash-card-main" id="dashNextDueTitle">—</div>
+              <div class="dash-card-sub" id="dashNextDueMeta">Tap to view schedule</div>
+            </button>
+
+            <button type="button" class="dash-card glass-card" id="dashCardWeight">
+              <div class="dash-card-label">Weight Trend</div>
+              <div class="dash-weight-row">
+                <span class="dash-card-main" id="dashWeightVal">—</span>
+                <span class="dash-sparkline" id="dashWeightSpark" aria-hidden="true"></span>
+              </div>
+              <div class="dash-card-sub" id="dashWeightSub">Tap to log weight</div>
+            </button>
+
+            <button type="button" class="dash-card glass-card" id="dashCardHabit">
+              <div class="dash-card-label">Today's Log</div>
+              <div class="dash-card-main" id="dashHabitTitle">—</div>
+              <div class="dash-card-sub" id="dashHabitSub">Tap to log meal or mood</div>
+            </button>
+
+            <div class="dash-card glass-card dash-card-action">
+              <div class="dash-card-label">Quick Care Check</div>
+              <div class="dash-action-btns">
+                <button type="button" class="btn-primary btn-sm" id="btnDashQuickTriage">Quick Triage</button>
+                <button type="button" class="btn-soft btn-sm" id="btnDashQuickToxin">Toxin</button>
+              </div>
             </div>
           </div>
 
           <div class="chat-box glass-panel">
             <div class="chat-box-header">
               <div style="display:flex; align-items:center; gap:8px;">
-                <strong style="font-size:0.95rem;">💬 AI Care Chat</strong>
-                <span class="tag tag-mint" id="webGroundedBadge">🤖 Active AI</span>
+                <strong style="font-size:0.95rem; display:inline-flex; align-items:center; gap:6px;">
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  AI Care Chat
+                </strong>
+                <span class="tag tag-mint" id="webGroundedBadge">Active AI</span>
               </div>
               <div style="display:flex; align-items:center; gap:8px;">
-                <span class="chat-hint-desktop" style="font-size:0.74rem; color:var(--ink-muted);">📸 Drop or paste a photo</span>
-                <button class="btn-glass btn-sm" id="btnClearChat" type="button" title="Start a fresh chat for this pet">✨ New Chat</button>
+                <span class="chat-hint-desktop" style="font-size:0.74rem; color:var(--ink-muted);">Drop or paste a photo anytime</span>
+                <button class="btn-glass btn-sm" id="btnClearChat" type="button" title="Start a fresh chat for this pet">
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v3"/><path d="M18.4 5.6l-2.1 2.1"/><path d="M21 12h-3"/><path d="M5.6 5.6l2.1 2.1"/><path d="M3 12h3"/><path d="M8 16l-3 5"/><path d="M12 14v7"/><path d="M16 16l3 5"/></svg>
+                  New Chat
+                </button>
               </div>
             </div>
 
             <div class="chat-messages" id="chatMessages"></div>
 
-            <div class="chat-quick-prompts" id="quickPrompts">
-              <button class="quick-chip" data-prompt="My pet hasn't eaten breakfast today and seems sleepy. What should I check?">🍽️ Not eating</button>
-              <button class="quick-chip" data-prompt="What is the right daily food portion and safe treats for my pet?">🥣 Diet &amp; portion</button>
-              <button class="quick-chip" data-prompt="My pet is scratching their ears and shaking their head.">👂 Ear itch</button>
-              <button class="quick-chip" data-prompt="How should I care for my pet for 48 hours after vaccinations?">💉 Post-vaccine</button>
-              <button class="quick-chip" data-prompt="Is sudden biting or hiding a sign of pain or normal behavior?">🐾 Pain vs behavior</button>
-            </div>
+            <div class="chat-quick-prompts" id="quickPrompts"></div>
 
             <div class="chat-composer">
               <div class="photo-preview-bar" id="photoPreviewBar">
@@ -159,7 +273,7 @@
                     <span style="font-size:0.78rem; font-weight:700;">Photo Check Attached</span>
                     <span id="photoPreviewMeta" class="tag tag-mint">Ready</span>
                   </div>
-                  <select class="glass-select" id="photoBodyArea" style="padding:5px 8px; font-size:0.78rem; margin-top:3px;">
+                  <select class="glass-select" id="photoBodyArea" style="padding:5px 8px; font-size:0.78rem; margin-top:4px;">
                     <option value="skin">Area: Skin / Rash / Hot Spot</option>
                     <option value="coat">Area: Coat / Fur / Dandruff</option>
                     <option value="eyes">Area: Eyes / Discharge</option>
@@ -169,18 +283,27 @@
                     <option value="stool">Area: Stool / Droppings</option>
                   </select>
                 </div>
-                <button class="btn-glass btn-sm" id="btnRemovePhoto" type="button">✕</button>
+                <button class="btn-glass btn-sm" id="btnRemovePhoto" type="button" aria-label="Remove photo">✕</button>
               </div>
 
               <div class="composer-row">
                 <label class="btn-glass btn-sm" title="Upload or capture photo of skin, coat, eyes, ears, paws, teeth, or stool" style="cursor:pointer;">
-                  📸 Photo
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                  Photo
                   <input type="file" id="chatPhotoInput" accept="image/*" capture="environment" hidden />
                 </label>
-                <button class="btn-soft btn-sm" id="btnOpenTriage" type="button" title="Run 6-question structured symptom triage">🩺 Triage</button>
-                <button class="btn-glass btn-sm" id="btnVoiceInput" type="button" title="Voice input (speak your pet's question)">🎙️</button>
-                <textarea class="composer-input" id="chatInput" rows="1" placeholder="Ask about symptoms, diet, meds, or upload a photo..."></textarea>
-                <button class="btn-primary" id="btnSendChat" type="button">Send</button>
+                <button class="btn-soft btn-sm" id="btnOpenTriage" type="button" title="Run 6-question structured symptom triage">
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                  Triage
+                </button>
+                <button class="btn-glass btn-sm" id="btnVoiceInput" type="button" title="Voice input (speak your pet's question)" aria-label="Voice input">
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                </button>
+                <textarea class="composer-input" id="chatInput" rows="1" placeholder="Ask about symptoms, diet, meds, or attach a photo..."></textarea>
+                <button class="btn-primary" id="btnSendChat" type="button">
+                  <span>Send</span>
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                </button>
               </div>
             </div>
           </div>
@@ -190,15 +313,14 @@
       <!-- ===================== TAB 2: PET PROFILES & ALL BREED ICONS ===================== -->
       <section class="tab-view" id="tab-profiles">
         <div class="subtab-bar" id="profilesSubtabs">
-          <button class="subtab-btn active" data-subtab="p-manage">🐾 My Pets</button>
-          <button class="subtab-btn" data-subtab="p-gallery">🎨 All Breeds (7 Species • 60)</button>
+          <button class="subtab-btn active" data-subtab="p-manage">My Pets</button>
+          <button class="subtab-btn" data-subtab="p-gallery">Breed Library (7 Species • 60)</button>
         </div>
 
-        <!-- Subtab 1: Compact Horizontal Pets Strip + Full-Width 3-Step Profile Editor -->
         <div class="subtab-panel active" id="p-manage">
-          <div class="glass-panel section-card" style="padding:12px 16px; margin-bottom:12px;">
+          <div class="glass-panel section-card" style="padding:14px 16px; margin-bottom:12px;">
             <div class="section-header" style="margin-bottom:8px; padding-bottom:6px;">
-              <h3 class="section-title" style="font-size:0.96rem;">Saved Pet Profiles</h3>
+              <h3 class="section-title">Saved Pet Profiles</h3>
               <button class="btn-primary btn-sm" id="btnNewPetReset">+ Create New Pet</button>
             </div>
             <div id="savedPetsCards" class="saved-pets-strip"></div>
@@ -206,26 +328,54 @@
 
           <div class="glass-panel section-card" style="padding:14px 16px;">
             <div class="section-header" style="margin-bottom:10px; padding-bottom:6px;">
-              <h3 class="section-title" id="petFormTitle" style="font-size:0.98rem;">Edit / Add Pet Profile</h3>
+              <h3 class="section-title" id="petFormTitle">Edit / Add Pet Profile</h3>
               <span class="tag" id="petFormModeTag">Editing</span>
             </div>
 
-            <form id="petProfileForm">
+            <form id="petProfileForm" novalidate>
               <input type="hidden" id="petIdInput" />
 
-              <div class="form-section-box" style="padding:10px 12px; margin-bottom:10px;">
-                <div class="form-section-title" style="margin-bottom:6px;">Step 1 • Select Species &amp; Breed Icon</div>
-                <div class="species-grid species-grid-compact" id="formSpeciesGrid"></div>
-                <div class="breed-grid breed-ribbon" id="formBreedGrid"></div>
+              <div class="wizard-progress-wrap">
+                <div class="wizard-steps-nav" id="petWizardNav" role="tablist" aria-label="Pet profile steps">
+                  <button type="button" class="wizard-step-pill active" data-wiz-goto="1" role="tab" aria-selected="true">
+                    <span class="wiz-num">1</span>
+                    <span>Species &amp; Breed</span>
+                  </button>
+                  <button type="button" class="wizard-step-pill" data-wiz-goto="2" role="tab" aria-selected="false">
+                    <span class="wiz-num">2</span>
+                    <span>Vitals &amp; Diet</span>
+                  </button>
+                  <button type="button" class="wizard-step-pill" data-wiz-goto="3" role="tab" aria-selected="false">
+                    <span class="wiz-num">3</span>
+                    <span>Medical History</span>
+                  </button>
+                </div>
+                <div class="wizard-progress-track" aria-hidden="true">
+                  <div class="wizard-progress-fill" id="petWizardFill" style="width:33.33%;"></div>
+                </div>
               </div>
 
-              <div class="grid-2" style="align-items:stretch;">
-                <div class="form-section-box" style="padding:12px 14px; margin-bottom:0;">
-                  <div class="form-section-title">Step 2 • Identity, Vitals &amp; Diet</div>
+              <!-- Wizard Step 1 -->
+              <div class="wizard-step-panel active" data-wiz-panel="1">
+                <div class="form-section-box" style="padding:12px 14px; margin-bottom:10px;">
+                  <div class="form-section-title" style="margin-bottom:8px;">Step 1 of 3 • Select Species &amp; Breed Icon</div>
+                  <div class="species-grid species-grid-compact" id="formSpeciesGrid"></div>
+                  <div class="breed-grid breed-ribbon" id="formBreedGrid"></div>
+                </div>
+                <div class="wizard-footer">
+                  <span class="wizard-hint" id="wizStep1Summary">Pick your pet's species and breed above</span>
+                  <button type="button" class="btn-primary" id="btnWizNext1">Next: Vitals &amp; Diet →</button>
+                </div>
+              </div>
+
+              <!-- Wizard Step 2 -->
+              <div class="wizard-step-panel" data-wiz-panel="2" style="display:none;">
+                <div class="form-section-box" style="padding:14px 16px; margin-bottom:10px;">
+                  <div class="form-section-title">Step 2 of 3 • Identity, Vitals &amp; Diet</div>
                   <div class="grid-3">
                     <div class="field-group">
                       <label class="field-label" for="petName">Pet Name</label>
-                      <input class="glass-input" id="petName" required placeholder="e.g. Sunny" />
+                      <input class="glass-input" id="petName" placeholder="e.g. Sunny" />
                     </div>
                     <div class="field-group">
                       <label class="field-label" for="petAge">Age (years)</label>
@@ -274,9 +424,25 @@
                     </div>
                   </div>
                 </div>
+                <div class="wizard-footer">
+                  <button type="button" class="btn-glass" id="btnWizBack2">← Back</button>
+                  <button type="button" class="btn-primary" id="btnWizNext2">Next: Medical History →</button>
+                </div>
+              </div>
 
-                <div class="form-section-box" style="padding:12px 14px; margin-bottom:0; display:flex; flex-direction:column;">
-                  <div class="form-section-title">Step 3 • Medical History &amp; Allergies</div>
+              <!-- Wizard Step 3 -->
+              <div class="wizard-step-panel" data-wiz-panel="3" style="display:none;">
+                <div class="form-section-box" style="padding:14px 16px; margin-bottom:10px;">
+                  <div class="form-section-title">Step 3 of 3 • Medical History &amp; Allergies</div>
+                  <div id="wizStep3Preview" class="wizard-summary-banner"></div>
+                  <div id="wizBreedRiskBox" class="form-section-box" style="margin-bottom:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                      <span class="form-section-title" id="wizBreedRiskTitle" style="margin:0;">Pre-Filled Breed Health Risks</span>
+                      <button type="button" class="btn-soft btn-sm" id="btnAddAllBreedRisks">+ Add All to Conditions</button>
+                    </div>
+                    <div style="font-size:0.74rem; color:var(--ink-muted); margin-bottom:6px;">Tap any known breed predisposition to add it to this pet's medical watchouts:</div>
+                    <div id="wizBreedRiskChips" class="breed-risk-chips"></div>
+                  </div>
                   <div class="field-group">
                     <label class="field-label" for="petAllergies">Allergies &amp; Sensitivities</label>
                     <input class="glass-input" id="petAllergies" placeholder="e.g. Chicken, pollen, flea bites" />
@@ -285,27 +451,27 @@
                     <label class="field-label" for="petConditions">Medical Conditions</label>
                     <input class="glass-input" id="petConditions" placeholder="e.g. Mild arthritis, sensitive stomach" />
                   </div>
-                  <div class="field-group">
+                  <div class="field-group" style="margin-bottom:0;">
                     <label class="field-label" for="petMedications">Current Medications</label>
                     <input class="glass-input" id="petMedications" placeholder="e.g. Heartgard, Apoquel 16mg" />
                   </div>
-                  <div style="margin-top:auto; display:flex; justify-content:flex-end;">
-                    <button type="submit" class="btn-primary">💾 Save Pet Profile</button>
-                  </div>
+                </div>
+                <div class="wizard-footer">
+                  <button type="button" class="btn-glass" id="btnWizBack3">← Back</button>
+                  <button type="submit" class="btn-primary">Save Pet Profile</button>
                 </div>
               </div>
             </form>
           </div>
         </div>
 
-        <!-- Subtab 2: Full-Width Species & Breed Icon Gallery -->
         <div class="subtab-panel" id="p-gallery" style="display:none;">
           <div class="glass-panel section-card">
             <div class="section-header">
               <div>
                 <h3 class="section-title">Species &amp; Breed Icon Explorer</h3>
                 <div style="font-size:0.8rem; color:var(--ink-muted); margin-top:2px;">
-                  Select a species to view all custom subspecies/breed icons and veterinary watchouts.
+                  Select a species to explore custom Liquid Glass breed icons and care watchouts.
                 </div>
               </div>
               <span class="tag">7 Species • 60 Breeds</span>
@@ -320,13 +486,13 @@
       <!-- ===================== TAB 3: HEALTH & WELLNESS ===================== -->
       <section class="tab-view" id="tab-wellness">
         <div class="subtab-bar" id="wellnessSubtabs">
-          <button class="subtab-btn active" data-subtab="w-vaccines">💉 Vaccines &amp; Meds</button>
-          <button class="subtab-btn" data-subtab="w-records">📁 Records &amp; Weight</button>
-          <button class="subtab-btn" data-subtab="w-nutrition">🥗 Nutrition &amp; Recovery</button>
-          <button class="subtab-btn" data-subtab="w-habits">📊 Habit Timeline</button>
+          <button class="subtab-btn active" data-subtab="w-vaccines">Vaccines &amp; Meds</button>
+          <button class="subtab-btn" data-subtab="w-records">Records &amp; Weight</button>
+          <button class="subtab-btn" data-subtab="w-nutrition">Nutrition &amp; Recovery</button>
+          <button class="subtab-btn" data-subtab="w-habits">Habit Timeline</button>
+          <button class="subtab-btn" data-subtab="w-expenses">Insurance &amp; Expenses</button>
         </div>
 
-        <!-- Subtab: Vaccines & Med Reminders -->
         <div class="subtab-panel active" id="w-vaccines">
           <div class="grid-2">
             <div class="glass-panel section-card">
@@ -388,7 +554,6 @@
           </div>
         </div>
 
-        <!-- Subtab: Digital Health Records & Weight Chart (3 Horizontal Columns) -->
         <div class="subtab-panel" id="w-records" style="display:none;">
           <div class="grid-3">
             <div class="glass-panel section-card">
@@ -438,14 +603,17 @@
                   <label class="field-label">Attach File / Image (optional)</label>
                   <input class="glass-input" id="recFile" type="file" accept="image/*,.pdf,.txt" />
                 </div>
-                <button type="submit" class="btn-primary btn-sm">💾 Save Health Record</button>
+                <button type="submit" class="btn-primary btn-sm">Save Health Record</button>
               </form>
             </div>
 
             <div class="glass-panel section-card">
               <div class="section-header">
                 <h3 class="section-title">Digital Health Vault</h3>
-                <span class="tag">Stored Locally</span>
+                <button class="btn-primary btn-sm" id="btnExportVetPdf" type="button">
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                  Vet PDF Report
+                </button>
               </div>
               <div id="recordsList" class="timeline-list scroll-area" style="max-height:420px;"></div>
             </div>
@@ -453,14 +621,14 @@
 
           <div class="glass-panel section-card" style="margin-top:12px;">
             <div class="section-header">
-              <h3 class="section-title">📸 Photo &amp; Healing Timeline</h3>
-              <span class="tag tag-mint">Visual Tracker</span>
+              <h3 class="section-title">Photo &amp; Healing Timeline</h3>
+              <span class="tag tag-mint">Visual Tracker &amp; Compare</span>
             </div>
+            <div id="photoCompareBox"></div>
             <div id="photoGalleryBox" class="photo-gallery-grid"></div>
           </div>
         </div>
 
-        <!-- Subtab: Nutrition & Post-Visit Care -->
         <div class="subtab-panel" id="w-nutrition" style="display:none;">
           <div class="grid-2">
             <div class="glass-panel section-card">
@@ -481,7 +649,6 @@
           </div>
         </div>
 
-        <!-- Subtab: Symptom & Habit Timeline -->
         <div class="subtab-panel" id="w-habits" style="display:none;">
           <div class="grid-2">
             <div class="glass-panel section-card">
@@ -549,6 +716,133 @@
                 <h3 class="section-title">Habit &amp; Symptom Pattern Timeline</h3>
               </div>
               <div id="habitsList" class="timeline-list scroll-area"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="subtab-panel" id="w-expenses" style="display:none;">
+          <div class="expense-summary-grid" id="expenseSummaryGrid">
+            <div class="glass-card expense-stat-card">
+              <div class="dash-card-label">Total Care Spend</div>
+              <div class="expense-stat-val" id="expTotalSpend">$0.00</div>
+            </div>
+            <div class="glass-card expense-stat-card">
+              <div class="dash-card-label">Reimbursed</div>
+              <div class="expense-stat-val" id="expTotalReimbursed" style="color:#047857;">$0.00</div>
+            </div>
+            <div class="glass-card expense-stat-card">
+              <div class="dash-card-label">Net Out-of-Pocket</div>
+              <div class="expense-stat-val" id="expNetSpend">$0.00</div>
+            </div>
+            <div class="glass-card expense-stat-card">
+              <div class="dash-card-label">Insurance Policy</div>
+              <div class="expense-stat-val" id="expPolicyBadge" style="font-size:0.92rem;">Not configured</div>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-top:12px;">
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Pet Insurance Policy</h3>
+                <span class="tag tag-mint" id="insCoverageTag">Coverage</span>
+              </div>
+              <form id="insuranceForm">
+                <div class="grid-2">
+                  <div class="field-group">
+                    <label class="field-label" for="insProvider">Insurance Provider</label>
+                    <input class="glass-input" id="insProvider" required placeholder="e.g. Trupanion, Healthy Paws, Lemonade" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="insPolicyNo">Policy Number</label>
+                    <input class="glass-input" id="insPolicyNo" placeholder="e.g. FF-POL-88412" />
+                  </div>
+                </div>
+                <div class="grid-3">
+                  <div class="field-group">
+                    <label class="field-label" for="insPremium">Monthly Premium ($)</label>
+                    <input class="glass-input" id="insPremium" type="number" step="0.01" min="0" value="45" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="insDeductible">Annual Deductible ($)</label>
+                    <input class="glass-input" id="insDeductible" type="number" step="1" min="0" value="250" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="insCoverage">Reimbursement (%)</label>
+                    <input class="glass-input" id="insCoverage" type="number" min="0" max="100" value="80" />
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field-group">
+                    <label class="field-label" for="insRenewal">Renewal Date</label>
+                    <input class="glass-input" id="insRenewal" type="date" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="insPhone">Claims / 24h Helpline</label>
+                    <input class="glass-input" id="insPhone" placeholder="e.g. (800) 555-0199" />
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="insNotes">Waiting Periods / Exclusions</label>
+                  <input class="glass-input" id="insNotes" placeholder="e.g. Accident 5d, Illness 14d, dental wellness included" />
+                </div>
+                <button type="submit" class="btn-primary btn-sm">Save Insurance Policy</button>
+              </form>
+            </div>
+
+            <div class="glass-panel section-card">
+              <div class="section-header">
+                <h3 class="section-title">Care Expense &amp; Claim Tracker</h3>
+              </div>
+              <form id="expenseForm" class="form-section-box">
+                <div class="form-section-title">Log Vet Bill or Pet Expense</div>
+                <div class="grid-2">
+                  <div class="field-group">
+                    <label class="field-label" for="expCategory">Category</label>
+                    <select class="glass-select" id="expCategory">
+                      <option>Vet Visit</option>
+                      <option>Emergency / ER</option>
+                      <option>Medication / Vaccine</option>
+                      <option>Food &amp; Nutrition</option>
+                      <option>Grooming</option>
+                      <option>Insurance Premium</option>
+                      <option>Supplies</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="expTitle">Description</label>
+                    <input class="glass-input" id="expTitle" required placeholder="e.g. Annual Wellness + Rabies Booster" />
+                  </div>
+                </div>
+                <div class="grid-3">
+                  <div class="field-group">
+                    <label class="field-label" for="expAmount">Amount ($)</label>
+                    <input class="glass-input" id="expAmount" type="number" step="0.01" min="0.01" required placeholder="125.00" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="expDate">Date</label>
+                    <input class="glass-input" id="expDate" type="date" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="expClaimStatus">Claim Status</label>
+                    <select class="glass-select" id="expClaimStatus">
+                      <option>Not Claimed</option>
+                      <option>Claim Submitted</option>
+                      <option>Reimbursed</option>
+                      <option>Self-Pay</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field-group" style="margin-bottom:0;">
+                    <label class="field-label" for="expReimbursed">Reimbursed ($)</label>
+                    <input class="glass-input" id="expReimbursed" type="number" step="0.01" min="0" value="0" />
+                  </div>
+                  <div class="field-group" style="margin-bottom:0; justify-content:flex-end;">
+                    <button type="submit" class="btn-primary btn-sm">+ Log Expense</button>
+                  </div>
+                </div>
+              </form>
+              <div id="expensesList" class="timeline-list scroll-area" style="max-height:280px;"></div>
             </div>
           </div>
         </div>
@@ -629,6 +923,40 @@
 
       <!-- ===================== TAB 5: SAFETY, VET HANDOFF & PRIVACY ===================== -->
       <section class="tab-view" id="tab-safety">
+        <div class="glass-panel section-card" style="margin-bottom:12px;">
+          <div class="section-header">
+            <div>
+              <h3 class="section-title">Toxic-Substance Quick-Search</h3>
+              <div style="font-size:0.76rem; color:var(--ink-muted);">Instant hazard lookup for chocolate, xylitol, grapes, lilies, human painkillers, avocado &amp; cookware fumes</div>
+            </div>
+            <span class="tag tag-rose">Poison Guard</span>
+          </div>
+          <div class="toxin-toolbar">
+            <input class="glass-input" id="toxinSearchTabInput" placeholder="Search toxin or item (e.g. chocolate, xylitol, grapes, lily, ibuprofen, teflon)..." />
+            <select class="glass-select" id="toxinSpeciesTabSel" style="max-width:190px;" aria-label="Filter toxins by species">
+              <option value="all">All Species</option>
+              <option value="dog">Dogs</option>
+              <option value="cat">Cats</option>
+              <option value="bird">Birds</option>
+              <option value="rabbit">Rabbits</option>
+              <option value="reptile">Reptiles</option>
+              <option value="fish">Fish</option>
+              <option value="small_mammal">Small Mammals</option>
+            </select>
+          </div>
+          <div class="toxin-quick-chips" id="toxinQuickChipsTab">
+            <button type="button" class="quick-chip" data-toxin-q="chocolate">Chocolate</button>
+            <button type="button" class="quick-chip" data-toxin-q="xylitol">Xylitol / Gum</button>
+            <button type="button" class="quick-chip" data-toxin-q="grape">Grapes / Raisins</button>
+            <button type="button" class="quick-chip" data-toxin-q="lily">Lilies (Cats)</button>
+            <button type="button" class="quick-chip" data-toxin-q="ibuprofen">Ibuprofen / Tylenol</button>
+            <button type="button" class="quick-chip" data-toxin-q="onion">Onion / Garlic</button>
+            <button type="button" class="quick-chip" data-toxin-q="avocado">Avocado</button>
+            <button type="button" class="quick-chip" data-toxin-q="teflon">Teflon / PTFE</button>
+          </div>
+          <div id="toxinResultsTab" class="toxin-results-grid scroll-area" style="max-height:320px;"></div>
+        </div>
+
         <div class="grid-2" style="margin-bottom:12px;">
           <div class="glass-panel section-card">
             <div class="section-header">
@@ -652,14 +980,24 @@
           <div class="glass-panel section-card">
             <div class="section-header">
               <h3 class="section-title">24-Hour Emergency Clinics &amp; Hotlines</h3>
+              <button class="btn-danger btn-sm" id="btnFindNearbyEr" type="button">Use My GPS Location</button>
             </div>
-            <div id="emergencyDirectoryList" class="timeline-list scroll-area" style="max-height:250px;"></div>
+            <div class="er-search-bar">
+              <input class="glass-input" id="erLocationInput" placeholder="Or enter city / ZIP code (e.g. Seattle, WA or 94107)..." />
+              <button class="btn-glass btn-sm" id="btnSearchErCity" type="button">Search Area</button>
+            </div>
+            <div id="nearbyErStatus" style="font-size:0.76rem; color:var(--ink-muted); margin-bottom:8px;"></div>
+            <div id="nearbyErResults" class="timeline-list scroll-area" style="max-height:240px; margin-bottom:10px;"></div>
+            <div id="emergencyDirectoryList" class="timeline-list scroll-area" style="max-height:230px;"></div>
           </div>
 
           <div class="glass-panel section-card">
             <div class="section-header">
               <h3 class="section-title">Privacy &amp; Data Controls</h3>
               <span class="tag tag-mint">Owner Controlled</span>
+            </div>
+            <div id="consentAuditStatus" class="form-section-box" style="font-size:0.79rem; margin-bottom:10px;">
+              Safety disclaimer status: checking...
             </div>
             <div class="grid-3" style="font-size:0.82rem;">
               <label class="timeline-item" style="cursor:pointer; align-items:center;">
@@ -685,12 +1023,27 @@
               </label>
             </div>
 
-            <div class="danger-zone-box">
-              <div class="form-section-title" style="color:#be123c; margin-bottom:8px;">Data Export &amp; Deletion</div>
+            <div class="form-section-box" style="margin-top:10px;">
+              <div class="form-section-title" style="margin-bottom:8px;">Encrypted Backup &amp; One-Tap Restore</div>
+              <div style="font-size:0.76rem; color:var(--ink-muted); margin-bottom:8px;">
+                Protects your entire pet vault with client-side AES-256-GCM encryption before downloading, or restores any exported backup JSON in one click.
+              </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button class="btn-glass btn-sm" id="btnExportPetJson">⬇️ Export Active Pet JSON</button>
-                <button class="btn-danger btn-sm" id="btnWipePetHistory">🗑️ Wipe Pet History</button>
-                <button class="btn-danger btn-sm" id="btnDeleteActivePet">❌ Delete Pet Profile</button>
+                <button class="btn-primary btn-sm" id="btnExportEncryptedBackup" type="button">Encrypted Full Backup</button>
+                <label class="btn-soft btn-sm" style="cursor:pointer;">
+                  One-Tap Restore / Import JSON
+                  <input type="file" id="importBackupFile" accept=".json,.ffbackup.json,application/json" hidden />
+                </label>
+                <button class="btn-glass btn-sm" id="btnExportVetPdfSafety" type="button">Export Vet PDF Report</button>
+                <button class="btn-glass btn-sm" id="btnExportPetJson" type="button">Export Active Pet JSON</button>
+              </div>
+            </div>
+
+            <div class="danger-zone-box">
+              <div class="form-section-title" style="color:#be123c; margin-bottom:8px;">Danger Zone • Deletion</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn-danger btn-sm" id="btnWipePetHistory">Wipe Pet History</button>
+                <button class="btn-danger btn-sm" id="btnDeleteActivePet">Delete Pet Profile</button>
               </div>
             </div>
           </div>
@@ -703,8 +1056,8 @@
   <div class="modal-overlay" id="triageModal">
     <div class="modal-card glass-panel-strong">
       <div class="section-header">
-        <h3 class="section-title">🩺 Structured Symptom Triage</h3>
-        <button class="btn-glass btn-sm" data-close="triageModal">✕</button>
+        <h3 class="section-title">Structured Symptom Triage</h3>
+        <button class="btn-glass btn-sm" data-close="triageModal" aria-label="Close triage modal">✕</button>
       </div>
       <form id="triageForm">
         <div class="field-group">
@@ -782,17 +1135,17 @@
   <div class="modal-overlay" id="llmModal">
     <div class="modal-card glass-panel-strong">
       <div class="section-header">
-        <h3 class="section-title">🧠 LLM Model Integration</h3>
-        <button class="btn-glass btn-sm" data-close="llmModal">✕</button>
+        <h3 class="section-title">AI Model Integration</h3>
+        <button class="btn-glass btn-sm" data-close="llmModal" aria-label="Close AI model settings">✕</button>
       </div>
       <p style="font-size:0.84rem; color:var(--ink-secondary); margin-top:0;">
-        Pick a one-click preset or paste a free-tier <strong>Gemini</strong> / <strong>Groq</strong> key below for unlimited high-speed answers and photo vision.
+        Pick a routing mode below. API keys are managed securely on the server via environment variables (never exposed or pasted into public pages).
       </p>
       <div class="llm-presets-row" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
-        <button type="button" class="quick-chip" data-llm-preset="internet_ai">🤖 Auto Free AI</button>
-        <button type="button" class="quick-chip" data-llm-preset="gemini">✨ Gemini 2.5 Free (Vision + Search)</button>
-        <button type="button" class="quick-chip" data-llm-preset="groq">⚡ Groq Llama 3.3 Free (Ultra-Fast)</button>
-        <button type="button" class="quick-chip" data-llm-preset="ollama">🏠 Local Ollama</button>
+        <button type="button" class="quick-chip" data-llm-preset="internet_ai">Auto Free AI</button>
+        <button type="button" class="quick-chip" data-llm-preset="gemini">Gemini 2.5 Free (Vision + Search)</button>
+        <button type="button" class="quick-chip" data-llm-preset="groq">Groq Llama 3.3 Free (Ultra-Fast)</button>
+        <button type="button" class="quick-chip" data-llm-preset="ollama">Local Ollama</button>
       </div>
       <div id="llmPresetNote" style="font-size:0.75rem; color:#0369a1; margin-bottom:10px; display:none;"></div>
       <form id="llmSettingsForm">
@@ -814,24 +1167,31 @@
             <input class="glass-input" id="llmModel" placeholder="e.g. gemini-2.5-flash, gpt-4o-mini, llama3.2" />
           </div>
         </div>
-        <div class="field-group">
-          <label class="field-label">API Key (stored locally in SQLite, never shared)</label>
+        <div class="form-section-box" id="serverKeyStatusBox" style="margin-bottom:12px;">
+          <div class="form-section-title">Server-Side API Key Security</div>
+          <div id="serverKeyStatusDetail" style="font-size:0.8rem; color:var(--ink-secondary); line-height:1.5;"></div>
+          <div id="legacyDbKeyRow" style="display:none; margin-top:8px;">
+            <button type="button" class="btn-danger btn-sm" id="btnPurgeLegacyKey">Purge Legacy DB Key</button>
+          </div>
+        </div>
+        <div class="field-group" id="llmKeyFieldGroup" style="display:none;">
+          <label class="field-label">Local Dev API Key (ALLOW_UI_LLM_KEYS=true)</label>
           <input class="glass-input" id="llmApiKey" type="password" placeholder="Paste API key or leave blank to keep existing / env var" />
           <small id="llmKeyHint" style="color:var(--ink-muted); font-size:0.75rem;"></small>
         </div>
         <div class="field-group">
-          <label class="field-label">Custom / Ollama Endpoint URL (for Ollama or OpenAI-Compatible)</label>
+          <label class="field-label">Custom / Ollama Endpoint URL</label>
           <input class="glass-input" id="llmOllamaUrl" value="http://localhost:11434/api/chat" />
         </div>
         <label class="timeline-item" style="cursor:pointer; align-items:center; margin-bottom:12px;">
           <div>
-            <strong>🌐 Live Internet Search &amp; Research Grounding</strong>
+            <strong>Live Internet Search &amp; Research Grounding</strong>
             <div style="font-size:0.75rem; color:var(--ink-muted);">Actively research Wikipedia articles, PubMed veterinary abstracts, OpenFDA safety data &amp; Gemini Search before answering</div>
           </div>
           <input type="checkbox" class="glass-switch" id="llmInternetSearch" checked />
         </label>
         <div class="form-section-box" style="margin-bottom:14px;">
-          <div class="form-section-title">🌐 Open on Other Devices (Same Wi-Fi / LAN)</div>
+          <div class="form-section-title">Open on Other Devices (Same Wi-Fi / LAN)</div>
           <div id="lanUrlsBox" style="font-size:0.8rem; color:var(--ink-secondary); line-height:1.5;"></div>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px;">
@@ -846,8 +1206,8 @@
   <div class="modal-overlay" id="handoffModal">
     <div class="modal-card glass-panel-strong">
       <div class="section-header">
-        <h3 class="section-title">👩‍⚕️ Vet / Support Handoff</h3>
-        <button class="btn-glass btn-sm" data-close="handoffModal">✕</button>
+        <h3 class="section-title">Vet / Support Handoff</h3>
+        <button class="btn-glass btn-sm" data-close="handoffModal" aria-label="Close vet handoff modal">✕</button>
       </div>
       <form id="handoffForm">
         <div class="grid-2">
@@ -869,6 +1229,243 @@
       <div id="handoffPreviewBox" style="margin-top:14px;"></div>
     </div>
   </div>
+
+  <!-- ===================== MODAL: TOXIC-SUBSTANCE QUICK SEARCH ===================== -->
+  <div class="modal-overlay" id="toxinModal">
+    <div class="modal-card glass-panel-strong" style="max-width:760px;">
+      <div class="section-header">
+        <div>
+          <h3 class="section-title">Toxic-Substance Quick-Search</h3>
+          <div style="font-size:0.77rem; color:var(--ink-muted);">Check household foods, plants, medications &amp; fumes before acting</div>
+        </div>
+        <button class="btn-glass btn-sm" data-close="toxinModal" aria-label="Close toxin checker">✕</button>
+      </div>
+      <div class="toxin-toolbar">
+        <input class="glass-input" id="toxinSearchModalInput" placeholder="Type substance (e.g. chocolate, xylitol, grapes, lilies, ibuprofen)..." />
+        <select class="glass-select" id="toxinSpeciesModalSel" style="max-width:170px;" aria-label="Filter toxins by species">
+          <option value="all">All Species</option>
+          <option value="dog">Dogs</option>
+          <option value="cat">Cats</option>
+          <option value="bird">Birds</option>
+          <option value="rabbit">Rabbits</option>
+          <option value="reptile">Reptiles</option>
+          <option value="fish">Fish</option>
+          <option value="small_mammal">Small Mammals</option>
+        </select>
+      </div>
+      <div class="toxin-quick-chips" id="toxinQuickChipsModal">
+        <button type="button" class="quick-chip" data-toxin-q="chocolate">Chocolate</button>
+        <button type="button" class="quick-chip" data-toxin-q="xylitol">Xylitol</button>
+        <button type="button" class="quick-chip" data-toxin-q="grape">Grapes / Raisins</button>
+        <button type="button" class="quick-chip" data-toxin-q="lily">Lilies (Cats)</button>
+        <button type="button" class="quick-chip" data-toxin-q="ibuprofen">Ibuprofen / Tylenol</button>
+        <button type="button" class="quick-chip" data-toxin-q="avocado">Avocado</button>
+      </div>
+      <div class="er-hotlines-row" style="margin-bottom:10px;">
+        <a class="btn-danger btn-sm" href="tel:8884264435">Call ASPCA Poison Control: (888) 426-4435</a>
+        <a class="btn-glass btn-sm" href="tel:8557647661">Pet Poison Helpline: (855) 764-7661</a>
+      </div>
+      <div id="toxinResultsModal" class="toxin-results-grid scroll-area" style="max-height:380px;"></div>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: FIRST-USE EMERGENCY DISCLAIMER & CONSENT ===================== -->
+  <div class="modal-overlay consent-overlay" id="consentModal" data-blocking="true" role="dialog" aria-modal="true" aria-labelledby="consentTitle">
+    <div class="modal-card glass-panel-strong consent-card">
+      <div class="section-header">
+        <div>
+          <span class="tag tag-rose" style="margin-bottom:6px;">Required Before First Use</span>
+          <h3 class="section-title" id="consentTitle">Veterinary Safety &amp; Emergency Disclaimer</h3>
+        </div>
+      </div>
+      <div class="consent-body">
+        <p><strong>Furry Friend is an educational pet-care and triage support tool.</strong> It does not provide veterinary medical diagnosis, prescriptions, or emergency stabilization.</p>
+        <ul>
+          <li><strong>If your pet is in distress right now</strong> (difficulty breathing, collapse, seizures, uncontrolled bleeding, suspected poisoning from xylitol, chocolate, grapes, or lilies, cat urinary straining, or rabbit GI stasis), <strong>contact a 24-hour veterinary emergency hospital immediately</strong>.</li>
+          <li><strong>Never give human medications</strong> (such as ibuprofen, naproxen, or acetaminophen) without direct veterinary instruction.</li>
+          <li>Triage urgency levels (<strong>Now / Soon / Monitor</strong>) and source citations explain the reasoning shown, but a licensed veterinarian should always confirm clinical decisions.</li>
+        </ul>
+      </div>
+      <label class="timeline-item consent-check-row">
+        <input type="checkbox" id="consentAckCheckbox" />
+        <span>I understand that Furry Friend provides general veterinary education only and is not a substitute for professional veterinary or emergency care.</span>
+      </label>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-top:12px;">
+        <a class="btn-danger btn-sm" href="tel:8884264435">Emergency? Call ASPCA Poison Control (888) 426-4435</a>
+        <button type="button" class="btn-primary" id="btnAcceptConsent" disabled>I Understand &amp; Continue</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: ENCRYPTED BACKUP PASSPHRASE ===================== -->
+  <div class="modal-overlay" id="backupModal">
+    <div class="modal-card glass-panel-strong" style="max-width:480px;">
+      <div class="section-header">
+        <h3 class="section-title">Create Encrypted Full Backup</h3>
+        <button class="btn-glass btn-sm" data-close="backupModal" aria-label="Close backup modal">✕</button>
+      </div>
+      <p style="font-size:0.82rem; color:var(--ink-secondary); margin-top:0;">
+        Your backup is encrypted locally in your browser using <strong>AES-256-GCM + PBKDF2</strong> before download. Keep this passphrase safe—it cannot be recovered.
+      </p>
+      <form id="backupEncryptForm">
+        <div class="field-group">
+          <label class="field-label" for="backupPass1">Backup Passphrase (min 6 characters)</label>
+          <input class="glass-input" id="backupPass1" type="password" minlength="6" required autocomplete="new-password" placeholder="Enter strong passphrase..." />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="backupPass2">Confirm Passphrase</label>
+          <input class="glass-input" id="backupPass2" type="password" minlength="6" required autocomplete="new-password" placeholder="Re-enter passphrase..." />
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="btn-glass" data-close="backupModal">Cancel</button>
+          <button type="submit" class="btn-primary">Encrypt &amp; Download</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: DECRYPT & RESTORE BACKUP ===================== -->
+  <div class="modal-overlay" id="restoreDecryptModal">
+    <div class="modal-card glass-panel-strong" style="max-width:480px;">
+      <div class="section-header">
+        <h3 class="section-title">Decrypt &amp; Restore Backup</h3>
+        <button class="btn-glass btn-sm" data-close="restoreDecryptModal" aria-label="Close restore modal">✕</button>
+      </div>
+      <p id="restoreDecryptSummary" style="font-size:0.82rem; color:var(--ink-secondary); margin-top:0;">
+        Enter the passphrase used to encrypt this backup file.
+      </p>
+      <form id="restoreDecryptForm">
+        <div class="field-group">
+          <label class="field-label" for="restorePass">Backup Passphrase</label>
+          <input class="glass-input" id="restorePass" type="password" required autocomplete="current-password" placeholder="Enter backup passphrase..." />
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="btn-glass" data-close="restoreDecryptModal">Cancel</button>
+          <button type="submit" class="btn-primary">Decrypt &amp; Restore</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: ACCOUNT, CLOUD SYNC & HOUSEHOLD SHARING ===================== -->
+  <div class="modal-overlay" id="authModal">
+    <div class="modal-card glass-panel-strong" style="max-width:580px;">
+      <div class="section-header">
+        <div>
+          <h3 class="section-title">Account, Cloud Sync &amp; Household</h3>
+          <div style="font-size:0.77rem; color:var(--ink-muted);">Sync across devices, share pets with family/pet sitters, and mirror your local vault</div>
+        </div>
+        <button class="btn-glass btn-sm" data-close="authModal" aria-label="Close account modal">✕</button>
+      </div>
+
+      <!-- Logged-out View -->
+      <div id="authLoggedOutBox">
+        <div class="subtab-bar" id="authSubtabs" style="margin-bottom:12px;">
+          <button type="button" class="subtab-btn active" data-auth-tab="login">Sign In</button>
+          <button type="button" class="subtab-btn" data-auth-tab="register">Create Account</button>
+        </div>
+
+        <form id="authLoginForm">
+          <div class="field-group">
+            <label class="field-label" for="loginEmail">Email</label>
+            <input class="glass-input" id="loginEmail" type="email" required placeholder="you@example.com" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="loginPassword">Password</label>
+            <input class="glass-input" id="loginPassword" type="password" required placeholder="Your password" />
+          </div>
+          <button type="submit" class="btn-primary">Sign In &amp; Sync Pets</button>
+        </form>
+
+        <form id="authRegisterForm" style="display:none;">
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="regName">Display Name</label>
+              <input class="glass-input" id="regName" required placeholder="e.g. Alex" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="regEmail">Email</label>
+              <input class="glass-input" id="regEmail" type="email" required placeholder="alex@example.com" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="regPassword">Password (min 6 chars)</label>
+              <input class="glass-input" id="regPassword" type="password" minlength="6" required placeholder="Create password" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="regInvite">Household Invite Code (optional)</label>
+              <input class="glass-input" id="regInvite" placeholder="e.g. FF-ABC123 to join family" />
+            </div>
+          </div>
+          <label class="timeline-item" style="cursor:pointer; align-items:center; margin-bottom:10px; font-size:0.81rem;">
+            <span>Copy my current guest pets &amp; records into this new account</span>
+            <input type="checkbox" class="glass-switch" id="regClaimGuest" checked />
+          </label>
+          <button type="submit" class="btn-primary">Create Account &amp; Household</button>
+        </form>
+      </div>
+
+      <!-- Logged-in View -->
+      <div id="authLoggedInBox" style="display:none;">
+        <div class="form-section-box">
+          <div class="form-section-title">Signed-In Household Profile</div>
+          <div id="authProfileSummary" style="font-size:0.84rem; line-height:1.5;"></div>
+        </div>
+
+        <div class="form-section-box">
+          <div class="form-section-title">Household Sharing (Family &amp; Pet Sitters)</div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+            <div>
+              <div style="font-size:0.75rem; color:var(--ink-muted);">Share this invite code with family members or sitters:</div>
+              <strong id="householdInviteCode" style="font-size:1.05rem; letter-spacing:0.06em;">FF-XXXXXX</strong>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn-soft btn-sm" id="btnCopyInviteCode">Copy Code</button>
+              <button type="button" class="btn-glass btn-sm" id="btnRotateInviteCode">Rotate Code</button>
+            </div>
+          </div>
+          <div id="householdMembersList" style="font-size:0.79rem; color:var(--ink-secondary); margin-bottom:10px;"></div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input class="glass-input" id="joinHouseholdCodeInput" style="flex:1; min-width:170px;" placeholder="Switch to another Household Code (e.g. FF-XXXXXX)" />
+            <button type="button" class="btn-glass btn-sm" id="btnJoinHousehold">Join Household</button>
+          </div>
+        </div>
+
+        <div class="form-section-box">
+          <div class="form-section-title">Browser Mirror &amp; Ephemeral Cloud Recovery</div>
+          <div id="syncMirrorStatus" style="font-size:0.79rem; color:var(--ink-secondary); margin-bottom:8px;"></div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:space-between;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn-soft btn-sm" id="btnSaveLocalMirror">Save Browser Mirror</button>
+              <button type="button" class="btn-glass btn-sm" id="btnPushMirrorToServer">Push Mirror to Server</button>
+            </div>
+            <button type="button" class="btn-danger btn-sm" id="btnLogout">Sign Out</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== MODAL: VET-READY PDF REPORT PREVIEW ===================== -->
+  <div class="modal-overlay" id="vetReportModal">
+    <div class="modal-card glass-panel-strong vet-report-modal-card">
+      <div class="section-header">
+        <div>
+          <h3 class="section-title">Vet-Ready Clinical Report</h3>
+          <div style="font-size:0.77rem; color:var(--ink-muted);">Print-formatted clinical summary with weight chart, vaccines, records &amp; symptom timeline</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn-primary btn-sm" id="btnPrintVetReport" type="button">Print / Save PDF</button>
+          <button class="btn-glass btn-sm" data-close="vetReportModal" aria-label="Close vet report modal">✕</button>
+        </div>
+      </div>
+      <div id="vetReportContent" class="vet-report-sheet"></div>
+    </div>
+  </div>
+
+  <!-- Dedicated Print-Only Container for Clean PDF Export -->
+  <div id="vetReportPrintRoot" class="vet-report-print-root" aria-hidden="true"></div>
 
   <div class="toast" id="toast"></div>
 
